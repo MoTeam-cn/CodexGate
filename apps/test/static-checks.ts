@@ -51,4 +51,25 @@ export async function renderStaticChecks(ok: (c: boolean, label: string) => void
   ok(httpFiles.some((f) => f.split(path.sep).join("/").endsWith("plugins/v1.ts")), "路由以 Fastify 插件组织（plugins/v1.ts）");
   ok(gateway.includes("@fastify/static"), "面板托管用 @fastify/static");
   ok(fs.readFileSync(path.join(ROOT, "server", "http", "raw.ts"), "utf8").includes("reply.hijack()"), "raw() 助手集中处理 hijack");
+
+  /**
+   * 滚动条归属：naive-ui 的 Scrollbar 是"原生滚动条隐藏 + 自己画导轨"，
+   * 一旦用 ::-webkit-scrollbar 给 .n-scrollbar-container / .n-data-table-base-table-body
+   * 再挂一条原生滚动条，同一个容器上就有两条（范围还不一致）——
+   * 表格底部"两条横条、其中一条滑不到最右"就是这么来的。这条断言防止再犯。
+   */
+  const styleDir = path.join(ROOT, "web", "src", "styles");
+  const naiveScrollbarHits: string[] = [];
+  for (const name of fs.readdirSync(styleDir).filter((n) => n.endsWith(".css"))) {
+    /* 注释里提到这些类名不算违规，先把注释剥掉再扫 */
+    const text = fs.readFileSync(path.join(styleDir, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const line of text.split("\n")) {
+      if (/n-scrollbar-container|data-table-base-table-body/.test(line) && /::-webkit-scrollbar|scrollbar-width|scrollbar-color/.test(line)) {
+        naiveScrollbarHits.push(name + ": " + line.trim());
+      }
+    }
+  }
+  eq(naiveScrollbarHits.length, 0, "没给 naive 的滚动容器再挂原生滚动条" + (naiveScrollbarHits.length ? "：" + naiveScrollbarHits[0] : ""));
+  const baseCss = fs.readFileSync(path.join(styleDir, "base.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  ok(!/n-data-table-base-table-(header|body)/.test(baseCss), "没在 DataTable 内部结构上打补丁（滚动条交给 naive）");
 }

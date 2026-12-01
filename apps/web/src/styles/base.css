@@ -1,13 +1,6 @@
 /* 基础排版与通用工具类（颜色跟随 naive-ui 暗色主题） */
 html, body, #app { height: 100%; margin: 0; }
 
-/*
- * 横向滚动只允许出现在表格内部（n-data-table 自己的滚动容器）。
- * 页面级一旦也出现一条，就是"两个横条、其中一个还滑不到底"的来源 —— 这里直接掐死。
- */
-html, body { overflow-x: hidden; }
-.page, .n-card, .n-card__content { min-width: 0; max-width: 100%; }
-
 body {
   background: #101014;
   color: #e6e8ee;
@@ -210,19 +203,4 @@ code {
   border-radius: 4px;
   background: #1b1f28;
   color: #a8d8ff;
-}
-
-/**
- * naive-ui 的 DataTable 在设了 scroll-x 时会把表头单独渲染成一个滚动容器，
- * 于是页面上出现两条横向滚动条（一条永远滑不到底，因为列宽之和 ≠ scroll-x）。
- * 表头那条和表体是同步的，纯属多余 —— 直接藏掉，只留表体那条。
- */
-.n-data-table-base-table-header .n-scrollbar-rail,
-.n-data-table-base-table-header .n-scrollbar-rail--horizontal {
-  display: none !important;
-}
-
-/* 表体那条轨道稍微收窄一点，别占太多高度 */
-.n-data-table-base-table-body .n-scrollbar-rail--horizontal {
-  height: 8px;
 }

@@ -1,15 +1,16 @@
 /*
- * 滚动条：只作用在真正的滚动容器上。
- * 早期用 *::-webkit-scrollbar 会连 naive-ui 的 .n-scrollbar 一起改，
- * 导致弹窗里的滚动条变成一条压在内容上的竖线。
+ * 滚动条：只给"真正的原生滚动区"上样式。
+ *
+ * 血泪教训：naive-ui 的 Scrollbar 内部是"原生 overflow 隐藏 + 自己画导轨"，
+ * 一旦用 ::-webkit-scrollbar 把 .n-scrollbar-container / .n-data-table-base-table-body
+ * 的原生滚动条又显示出来，就等于同一个容器上有两条滚动条（一条原生的、一条 naive 的），
+ * 而且两条的滚动范围不一致 —— 这就是"表格底部两条横条、其中一条永远滑不到最右"。
+ *
+ * 结论：naive 的容器交给 naive 自己管（它自带导轨），这里一概不碰。
  */
 html,
-.n-layout-scroll-container,
-.page,
-.model-scroll,
 .pre-block,
-.n-data-table .n-data-table-base-table-body,
-.n-data-table .n-scrollbar-container,
+.model-scroll,
 textarea,
 .n-select-menu {
   scrollbar-width: thin;
@@ -17,12 +18,8 @@ textarea,
 }
 
 html::-webkit-scrollbar,
-.n-layout-scroll-container::-webkit-scrollbar,
-.page::-webkit-scrollbar,
-.model-scroll::-webkit-scrollbar,
 .pre-block::-webkit-scrollbar,
-.n-data-table .n-data-table-base-table-body::-webkit-scrollbar,
-.n-data-table .n-scrollbar-container::-webkit-scrollbar,
+.model-scroll::-webkit-scrollbar,
 textarea::-webkit-scrollbar,
 .n-select-menu::-webkit-scrollbar {
   width: 8px;
@@ -30,20 +27,13 @@ textarea::-webkit-scrollbar,
 }
 
 html::-webkit-scrollbar-track,
-.n-layout-scroll-container::-webkit-scrollbar-track,
-.page::-webkit-scrollbar-track,
-.model-scroll::-webkit-scrollbar-track,
-.n-data-table .n-data-table-base-table-body::-webkit-scrollbar-track {
+.pre-block::-webkit-scrollbar-track {
   background: transparent;
 }
 
 html::-webkit-scrollbar-thumb,
-.n-layout-scroll-container::-webkit-scrollbar-thumb,
-.page::-webkit-scrollbar-thumb,
-.model-scroll::-webkit-scrollbar-thumb,
 .pre-block::-webkit-scrollbar-thumb,
-.n-data-table .n-data-table-base-table-body::-webkit-scrollbar-thumb,
-.n-data-table .n-scrollbar-container::-webkit-scrollbar-thumb,
+.model-scroll::-webkit-scrollbar-thumb,
 textarea::-webkit-scrollbar-thumb,
 .n-select-menu::-webkit-scrollbar-thumb {
   background: #333c4e;
@@ -52,17 +42,14 @@ textarea::-webkit-scrollbar-thumb,
 }
 
 html::-webkit-scrollbar-thumb:hover,
-.n-layout-scroll-container::-webkit-scrollbar-thumb:hover,
-.page::-webkit-scrollbar-thumb:hover,
-.model-scroll::-webkit-scrollbar-thumb:hover,
 .pre-block::-webkit-scrollbar-thumb:hover,
-.n-data-table .n-data-table-base-table-body::-webkit-scrollbar-thumb:hover,
+.model-scroll::-webkit-scrollbar-thumb:hover,
 textarea::-webkit-scrollbar-thumb:hover,
 .n-select-menu::-webkit-scrollbar-thumb:hover {
   background: #4a576f;
 }
 
-/* naive-ui 自己的滚动条导轨（NScrollbar）保持默认尺寸，只统一配色 */
+/* naive 自己的导轨只统一配色，不改结构 */
 .n-scrollbar-rail__scrollbar {
   background-color: #3a4256 !important;
   border-radius: 8px;
