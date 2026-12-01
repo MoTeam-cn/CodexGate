@@ -34,6 +34,7 @@ npm start          # Windows 也可以直接双击 start.cmd
 ```
 
 打开 `http://127.0.0.1:8787/panel/`，设置面板口令即可使用。
+面板路径可以用环境变量改（重启生效）：`-e PANEL_PATH=/manage` → 面板与接口都搬到 `/manage/`。
 
 ## 路径
 
@@ -113,8 +114,8 @@ hot:
   updateCacheSec: 21600                     # 服务端缓存 6 小时
 ```
 
-> 仓库目前是私有的，公开 API 看不到它的 Release，所以默认会提示"拿不到发布信息"。
-> 把仓库设为公开，或把 `updateRepo` 指向你的公开镜像，检查立刻生效。
+仓库已公开，检查开箱可用。国内浏览器直连 `api.github.com` 不稳时，把 `updateApiBase` 换成反代前缀
+（实测可用：`https://gh-proxy.com/https://api.github.com`），或让服务端出口走代理（`updateUseProxy: true`）。
 
 ## 许可
 
