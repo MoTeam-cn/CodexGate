@@ -53,7 +53,14 @@ const viewComp = computed(() => VIEWS.find((v) => v.key === current.value)?.comp
 const currentLabel = computed(() => VIEWS.find((v) => v.key === current.value)?.label ?? "");
 
 const themeOverrides = {
-  common: { primaryColor: "#4c8dff", primaryColorHover: "#6ba1ff", primaryColorPressed: "#3b78e0", borderRadius: "8px" },
+  common: {
+    primaryColor: "#4c8dff",
+    primaryColorHover: "#6ba1ff",
+    primaryColorPressed: "#3b78e0",
+    borderRadius: "8px",
+    fontFamily: 'var(--font-sans)',
+    fontFamilyMono: 'var(--font-mono)'
+  },
   Card: { paddingSmall: isMobile.value ? "10px 12px" : "16px 18px" }
 };
 

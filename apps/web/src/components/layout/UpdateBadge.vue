@@ -1,17 +1,24 @@
 <script setup lang="ts">
 import { NButton, NModal, NTag, NTooltip } from "naive-ui";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { REPO, ackVersion, isAcked, useUpdateCheck } from "@/composables/useUpdateCheck.ts";
+import { renderMarkdown } from "@/util/md.ts";
 
 /**
  * 顶栏版本号 + 更新提示。
- * 有新版时：进入面板**自动弹一次窗**（同一版本只弹一次，点过就不再糊脸），
- * 之后想看就点顶栏那个黄色标签。
+ * 有新版时：进入面板**自动弹一次窗**（同一版本只弹一次），之后点顶栏黄色标签再看。
  */
-defineProps<{ version: string; compact?: boolean }>();
+const props = defineProps<{ version: string; compact?: boolean }>();
 
 const { info, checking, hasUpdate, lastCheckedText, checkForUpdate } = useUpdateCheck();
 const open = ref(false);
+
+const notesHtml = computed(() => renderMarkdown(info.value?.notes ?? ""));
+const publishedText = computed(() => {
+  const p = info.value?.publishedAt;
+  if (!p) return "";
+  return new Date(p).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit" });
+});
 
 watch(
   hasUpdate,
@@ -50,29 +57,45 @@ async function manualCheck(): Promise<void> {
     可更新 v{{ info?.latest }}
   </n-tag>
 
-  <n-modal v-model:show="open" preset="card" title="发现新版本" :style="{ maxWidth: '520px', width: '92vw' }">
-    <div class="row" style="gap: 8px; margin-bottom: 10px">
-      <n-tag size="small" :bordered="false">当前 v{{ info?.current }}</n-tag>
-      <span class="dim">→</span>
-      <n-tag size="small" :bordered="false" type="warning">最新 v{{ info?.latest }}</n-tag>
-      <n-tag v-if="info?.tag" size="small" :bordered="false">{{ info?.tag }}</n-tag>
+  <n-modal
+    v-model:show="open"
+    preset="card"
+    title="发现新版本"
+    :bordered="false"
+    :style="{ maxWidth: '560px', width: '92vw' }"
+    :segmented="{ content: true, footer: 'soft' }"
+  >
+    <div class="update-versions">
+      <div class="update-version is-old">
+        <span class="dim">当前</span>
+        <span class="mono">v{{ info?.current }}</span>
+      </div>
+      <span class="update-arrow">→</span>
+      <div class="update-version is-new">
+        <span class="dim">最新</span>
+        <span class="mono">v{{ info?.latest }}</span>
+      </div>
+      <n-tag v-if="info?.tag && info.tag !== 'v' + info.latest" size="tiny" :bordered="false">{{ info.tag }}</n-tag>
     </div>
 
-    <div v-if="info?.publishedAt" class="dim" style="font-size: 12px; margin-bottom: 8px">
-      发布于 {{ new Date(info.publishedAt).toLocaleString("zh-CN", { hour12: false }) }}
+    <div class="update-meta">
+      <span v-if="publishedText">发布于 {{ publishedText }}</span>
+      <span v-if="publishedText" class="dot">·</span>
+      <span>{{ info?.via === "server" ? "数据源：服务端出口" : "数据源：浏览器直连" }}</span>
     </div>
 
-    <pre v-if="info?.notes" class="release-notes">{{ info.notes }}</pre>
+    <div v-if="notesHtml" class="md-body" v-html="notesHtml" />
 
-    <div class="dim" style="font-size: 11px; margin-top: 10px">
-      升级：拉新镜像（<code>docker pull ghcr.io/moteam-cn/codexgate:latest</code>）或
-      <code>git pull</code> 后重新构建。检查结果缓存 6 小时。
-      <span v-if="info?.via === 'server'">数据源：服务端出口</span>
-      <span v-else>数据源：浏览器直连</span>
+    <div v-else class="md-body dim">这次 Release 没有写说明。</div>
+
+    <div class="update-hint">
+      升级：<code>docker pull ghcr.io/moteam-cn/codexgate:latest</code> 后重建容器，
+      或 <code>git pull</code> 后重新 <code>npm --prefix web run build</code>。
+      检查结果缓存 6 小时。
     </div>
 
     <template #footer>
-      <div class="row" style="justify-content: space-between">
+      <div class="row" style="justify-content: space-between; width: 100%">
         <n-button size="small" :loading="checking" @click="manualCheck">重新检查</n-button>
         <n-button size="small" type="primary" tag="a" :href="info?.url ?? 'https://github.com/' + REPO" target="_blank" rel="noreferrer">
           去 GitHub
@@ -81,3 +104,64 @@ async function manualCheck(): Promise<void> {
     </template>
   </n-modal>
 </template>
+
+<style scoped>
+.update-versions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.update-version {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid #23262f;
+  background: #15171d;
+}
+
+.update-version.is-new {
+  border-color: #4a3a12;
+  background: #241d0c;
+}
+
+.update-version .mono {
+  font-size: 13px;
+  font-weight: 600;
+  color: #eef2f8;
+}
+
+.update-version.is-new .mono {
+  color: #ffcf70;
+}
+
+.update-arrow {
+  color: #6f7a90;
+  font-size: 14px;
+}
+
+.update-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: #8b93a7;
+  margin-bottom: 10px;
+}
+
+.update-meta .dot {
+  color: #4a5163;
+}
+
+.update-hint {
+  margin-top: 10px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #8b93a7;
+}
+</style>

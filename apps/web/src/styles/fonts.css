@@ -1,0 +1,27 @@
+/*
+ * 自托管可变字体（不联网、不依赖 Google Fonts）：
+ *   Inter          —— 界面拉丁文/数字（47KB，wght 100–900 全轴）
+ *   JetBrains Mono —— 版本号、token 数、ID 这类等宽内容（39KB）
+ * 中文不引字体：完整 CJK 字体动辄几 MB，直接落到系统字体（雅黑/苹方/Noto）。
+ */
+@font-face {
+  font-family: "InterVar";
+  src: url("../assets/fonts/inter-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrainsMonoVar";
+  src: url("../assets/fonts/jetbrains-mono-var.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: "InterVar", system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC",
+    "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "JetBrainsMonoVar", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}

@@ -1,0 +1,30 @@
+/* Release 说明（markdown）的排版：别用 <pre> 硬怼，行距和层级都要给出来 */
+.md-body {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: #c9d0dd;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #15171d;
+  border: 1px solid #23262f;
+  scrollbar-gutter: stable;
+}
+
+.md-body > *:first-child { margin-top: 0; }
+.md-body > *:last-child { margin-bottom: 0; }
+.md-body p { margin: 0 0 8px; }
+.md-body h2, .md-body h3, .md-body h4, .md-body h5 {
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e9edf5;
+}
+.md-body ul, .md-body ol { margin: 0 0 8px; padding-left: 20px; }
+.md-body li { margin: 2px 0; }
+.md-body li::marker { color: #6f7a90; }
+.md-body strong { color: #ffffff; font-weight: 600; }
+.md-body a { color: #6ba1ff; text-decoration: none; }
+.md-body a:hover { text-decoration: underline; }
+.md-body hr { border: none; border-top: 1px solid #23262f; margin: 10px 0; }

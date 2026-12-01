@@ -180,6 +180,17 @@ async function unitTests(): Promise<void> {
     ok(!!f3?.error && /私有|Release/.test(String(f3.error)), "两边都失败时给出人话");
     ok(!up.useUpdateCheck().hasUpdate.value, "失败时不亮「可更新」标记");
 
+    /* release 说明渲染：标题/列表/粗体/代码/链接，并且必须转义 */
+    const { renderMarkdown } = await import("../web/src/util/md.ts");
+    const html = renderMarkdown("## 标题\n\n- 一条 **重点** 说明\n- 带 `code` 的\n\n[链接](https://example.com)\n");
+    ok(html.includes("<h3>标题</h3>"), "release 说明渲染：标题");
+    ok(html.includes("<ul>") && html.includes("<li>一条 <strong>重点</strong> 说明</li>"), "release 说明渲染：列表 + 粗体");
+    ok(html.includes("<code>code</code>"), "release 说明渲染：行内代码");
+    ok(html.includes('href="https://example.com"'), "release 说明渲染：链接");
+    const evil = renderMarkdown('<img src=x onerror="alert(1)"> **x**');
+    ok(!evil.includes("<img") && evil.includes("&lt;img"), "release 说明渲染：HTML 全部转义，不会 XSS");
+    eq(renderMarkdown(""), "", "空说明返回空串");
+
     /* 弹窗只弹一次：记住提醒过的版本 */
     ok(!up.isAcked("9.9.9"), "新版本还没提醒过");
     up.ackVersion("9.9.9");
