@@ -10,6 +10,7 @@ import { accountColumns } from "@/columns/accounts";
 import { useAccounts } from "@/composables/useAccounts";
 import { useElementWidth } from "@/composables/useElementWidth";
 import { useIsMobile } from "@/useMedia";
+import { tableScrollX } from "@/table.ts";
 import { useI18n } from "@/i18n/index.ts";
 
 /* 逻辑全在 composable / columns / 子组件里，这里只做拼装 */
@@ -28,6 +29,14 @@ const tableWrap = ref<HTMLElement | null>(null);
 const { width: wrapWidth } = useElementWidth(tableWrap);
 const wide = computed(() => wrapWidth.value >= 1080);
 
+/**
+ * 横向滚动只允许出现在表格自己身上。
+ * 之前 scroll-x 写死 1080，而列宽加起来早就超过它了 ——
+ * 结果外层容器被撑出第二条滚动条，而且表格里永远滑不到最右（右侧固定列盖住内容）。
+ * 这里按真实列宽算，别写死。
+ */
+const scrollX = computed(() => tableScrollX(columns.value as any));
+
 const columns = computed(() => accountColumns({
   isBusy: busy.is,
   probes: () => probes.value,
@@ -45,6 +54,16 @@ function openProbe(row: AccountRow): void {
 }
 </script>
 
+<style scoped>
+/* 表格自己滚（n-data-table 内部），这里只负责量宽度，绝不再产生第二条横向滚动条 */
+.table-holder {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+</style>
+
 <template>
   <div class="page">
     <n-card size="small" :title="t('account.pool')">
@@ -60,7 +79,7 @@ function openProbe(row: AccountRow): void {
       <n-spin v-if="loading" style="display: block; margin: 30px auto" />
       <n-empty v-else-if="!rows.length" :description="t('account.empty')" style="padding: 30px 0" />
 
-      <div v-else-if="!isMobile" ref="tableWrap">
+      <div v-else-if="!isMobile" ref="tableWrap" class="table-holder">
       <n-data-table
         :columns="columns"
         :data="rows"
@@ -68,7 +87,7 @@ function openProbe(row: AccountRow): void {
         size="small"
         :row-key="(r: AccountRow) => r.id"
         :max-height="560"
-        :scroll-x="wide ? 1080 : 1000"
+        :scroll-x="scrollX"
       />
       </div>
 

@@ -336,7 +336,7 @@ export class OAuthCallbackServer {
       const result = await this.onCode(code, entry.verifier, entry.redirectUri);
       this.last = {
         ok: true,
-        message: result.created ? "账号已添加" : "账号令牌已更新",
+        message: result.created ? "账号已添加 #" + result.accountId : "该账号已存在，已更新令牌 #" + result.accountId,
         accountId: result.accountId, created: result.created,
         at: Math.floor(Date.now() / 1000)
       };

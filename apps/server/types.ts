@@ -75,6 +75,8 @@ export interface Config {
   probeEnabled: boolean;
   probeIntervalSec: number;
 
+  /** 自用模式：错误信息里是否附带内部指引（默认关，别把配置变量名教给外人） */
+  selfUseMode: boolean;
   /** 非流式请求策略：reject（默认，直接 400）/ aggregate（网关聚合成 JSON） */
   streamPolicy: "reject" | "aggregate";
   tokenAutoRefresh: boolean;
@@ -99,6 +101,8 @@ export interface Account {
   email: string | null;
   planType: string | null;
   accountId: string | null;
+  /** ChatGPT 用户 id：同一工作区里不同账号靠它区分 */
+  userId: string | null;
   authMode: AuthMode;
   accessToken: string | null;
   refreshToken: string | null;

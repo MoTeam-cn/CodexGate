@@ -3,7 +3,7 @@ import { nowSec } from "../utils.ts";
 import type { Account, AccountStatus, AuthMode } from "../types.ts";
 
 interface Row {
-  id: number; name: string; email: string | null; plan_type: string | null; account_id: string | null;
+  id: number; name: string; email: string | null; plan_type: string | null; account_id: string | null; user_id: string | null;
   auth_mode: string; access_token: string | null; refresh_token: string | null; id_token: string | null;
   api_key: string | null; status: string; weight: number; disabled_reason: string | null;
   cooldown_until: number; exhausted_until: number;
@@ -18,7 +18,7 @@ interface Row {
 
 export function rowToAccount(r: Row): Account {
   return {
-    id: r.id, name: r.name, email: r.email, planType: r.plan_type, accountId: r.account_id,
+    id: r.id, name: r.name, email: r.email, planType: r.plan_type, accountId: r.account_id, userId: r.user_id,
     authMode: r.auth_mode as AuthMode,
     accessToken: r.access_token, refreshToken: r.refresh_token, idToken: r.id_token, apiKey: r.api_key,
     status: r.status as AccountStatus, weight: r.weight, disabledReason: r.disabled_reason,
@@ -48,11 +48,40 @@ export function findAccountByAccountId(db: Db, accountId: string): Account | nul
   return r ? rowToAccount(r) : null;
 }
 
+export function findAccountByUserId(db: Db, userId: string): Account | null {
+  const r = get<Row>(db, "SELECT * FROM accounts WHERE user_id = ? ORDER BY id ASC LIMIT 1", userId);
+  return r ? rowToAccount(r) : null;
+}
+
+/**
+ * 判断这次 OAuth 登录是不是同一个人（决定"更新"还是"新建"）。
+ *
+ * 关键点：同一个 ChatGPT 工作区里多个账号的 `chatgpt_account_id` 是一样的，
+ * 只按 account_id 查重会把"第二个账号"误判成"已有账号"—— 登录成功但列表不涨。
+ * 所以优先用 user_id（每人唯一），没有再退回 email，最后才是 account_id。
+ */
+export function findSameOauthAccount(
+  db: Db,
+  info: { accountId?: string | null; userId?: string | null; email?: string | null }
+): Account | null {
+  if (info.userId) {
+    /* 有 user_id 就只认它：account_id 是"工作区"级别，同工作区多账号会重名 */
+    return findAccountByUserId(db, info.userId);
+  }
+  if (info.email) {
+    const r = get<Row>(db, "SELECT * FROM accounts WHERE email = ? ORDER BY id ASC LIMIT 1", info.email);
+    if (r) return rowToAccount(r);
+  }
+  if (info.accountId) return findAccountByAccountId(db, info.accountId);
+  return null;
+}
+
 export interface NewAccount {
   name: string;
   email?: string | null;
   planType?: string | null;
   accountId?: string | null;
+  userId?: string | null;
   authMode: AuthMode;
   accessToken?: string | null;
   refreshToken?: string | null;
@@ -65,9 +94,9 @@ export interface NewAccount {
 export function createAccount(db: Db, a: NewAccount): Account {
   const ts = nowSec();
   run(db,
-    `INSERT INTO accounts (name, email, plan_type, account_id, auth_mode, access_token, refresh_token, id_token, api_key, status, weight, fingerprint_seed, protocols, created_at, updated_at, last_refresh)
-     VALUES (?,?,?,?,?,?,?,?,?, 'active', 1, ?, ?, ?, ?, ?)`,
-    a.name, a.email ?? null, a.planType ?? null, a.accountId ?? null, a.authMode,
+    `INSERT INTO accounts (name, email, plan_type, account_id, user_id, auth_mode, access_token, refresh_token, id_token, api_key, status, weight, fingerprint_seed, protocols, created_at, updated_at, last_refresh)
+     VALUES (?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, ?, ?, ?, ?)`,
+    a.name, a.email ?? null, a.planType ?? null, a.accountId ?? null, a.userId ?? null, a.authMode,
     a.accessToken ?? null, a.refreshToken ?? null, a.idToken ?? null, a.apiKey ?? null,
     a.fingerprintSeed ?? null, (a.protocols ?? []).join(","), ts, ts, ts);
   const row = get<Row>(db, "SELECT * FROM accounts ORDER BY id DESC LIMIT 1")!;

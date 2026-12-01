@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tableScrollX } from "@/table.ts";
 import { h, onMounted, ref } from "vue";
 import {
   NAlert, NButton, NCard, NDataTable, NEmpty, NGi, NGrid, NInput, NSelect, NSpace, NSpin,
@@ -117,6 +118,8 @@ const columns: DataTableColumns<LogRow> = [
     }
   }
 ];
+const scrollX = tableScrollX(columns as any);
+
 
 onMounted(load);
 </script>
@@ -155,7 +158,7 @@ onMounted(load);
         size="small"
         :row-key="(r: LogRow) => r.id"
         :max-height="600"
-        :scroll-x="1280"
+        :scroll-x="scrollX"
       />
 
       <n-space v-else vertical :size="8">

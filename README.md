@@ -25,6 +25,26 @@
 
 上游错误里若是 `{"detail":"…"}` 这种形状，会拆掉 JSON 外壳直接给人话。
 
+## 自用模式（SELF_USE_MODE）
+
+默认关。关着的时候，网关给调用方的错误只说结论：
+
+```
+400 {"error":{"code":"stream_required","message":"本网关只支持流式响应：请在请求里设置 \"stream\": true。"}}
+403 {"error":{"code":"endpoint_not_allowed","message":"当前凭据无权调用该接口"}}
+```
+
+打开（设置页「兼容性」里的开关）之后，才会在 message 里附上"`streamPolicy` 改成 aggregate"、
+"当前白名单有哪些"这类内部指引 —— 自己用的网关图省事，对外分享的网关别把这些变量名教出去。
+
+## 请求日志：一条都不漏
+
+- 路由正常收尾会写一条（含 model 实锤、六维 usage、引擎信号）
+- **网关自己拒绝的请求也会写**：鉴权失败、接口白名单、出口不可用、`stream_required`、模型不允许、上下文超限…
+- 万一还有哪条分支忘了写，`/v1` 会在响应关闭后 1.5 秒再确认一次，没有就补一条
+  `outcome=client_error, errorCode=unlogged` 的 auto 日志（一眼能看出是哪个路径漏了）
+- 写日志失败本身也不会把请求打挂（会打一行 `[cgw] 写请求日志失败` 到 stderr）
+
 ## 接口白名单（谁能调哪个接口）
 
 网关开放的接口：`responses` / `chat` / `images` / `models` / `usage`。两层白名单，都是**留空 = 全开**：

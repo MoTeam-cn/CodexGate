@@ -291,5 +291,9 @@ export const zh: Record<string, string> = {
   "settings.streamPolicy": "非流式请求",
   "settings.streamPolicyReject": "直接拒绝（推荐：codex 版）",
   "settings.streamPolicyAggregate": "网关聚合成 JSON",
-  "settings.streamPolicyHint": "上游只支持流式。reject：客户端必须带 stream:true，否则 400 并说明；aggregate：网关替你按流式发出去再把 SSE 合成 JSON（兼容老客户端，但拿不到真正的增量）。"
+  "settings.streamPolicyHint": "上游只支持流式。reject：客户端必须带 stream:true，否则 400 并说明；aggregate：网关替你按流式发出去再把 SSE 合成 JSON（兼容老客户端，但拿不到真正的增量）。",
+  "settings.selfUse": "自用模式",
+  "settings.selfUseHint": "开启后，错误信息里会带上「去面板改哪个配置」的提示（对外的网关建议关闭，别把内部变量名告诉调用方）。",
+  "account.created": "已添加账号 #{id}",
+  "account.updated": "该账号已存在，已更新令牌（#{id}）"
 };

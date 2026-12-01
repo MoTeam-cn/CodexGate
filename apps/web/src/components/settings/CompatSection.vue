@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NAlert, NRadio, NRadioGroup, NSpace } from "naive-ui";
+import { NAlert, NRadio, NRadioGroup, NSpace, NSwitch } from "naive-ui";
 import { useI18n } from "@/i18n/index.ts";
 
 /**
@@ -26,5 +26,17 @@ const { t } = useI18n();
       </n-radio-group>
     </div>
     <n-alert type="info" :bordered="false">{{ t("settings.streamPolicyHint") }}</n-alert>
+
+    <div>
+      <div class="field-label">{{ t("settings.selfUse") }}</div>
+      <n-switch
+        :value="hot.selfUseMode" size="small"
+        @update:value="(v: boolean) => { hot.selfUseMode = v; onTouch('selfUseMode'); }"
+      >
+        <template #checked>{{ t("common.enabled") }}</template>
+        <template #unchecked>{{ t("common.disabled") }}</template>
+      </n-switch>
+      <div class="dim" style="font-size: 11px; margin-top: 4px">{{ t("settings.selfUseHint") }}</div>
+    </div>
   </n-space>
 </template>

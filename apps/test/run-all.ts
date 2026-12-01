@@ -674,6 +674,37 @@ async function unitTests(): Promise<void> {
   eq(classifyFailure(400, JSON.stringify({ error: { code: "context_length_exceeded", message: "x" } }), {}).kind, "context", "400 context → context");
   eq(classifyFailure(403, "Access blocked by Cloudflare", {}).kind, "cloudflare", "CF 403 → cloudflare");
 
+  console.log("[unit] 自用模式与账号查重");
+  {
+    const { loadConfig } = await import("../server/config.ts");
+    const { hintFor, detailFor } = await import("../server/selfuse.ts");
+
+    const off = loadConfig({ SELF_USE_MODE: "off" });
+    const on = loadConfig({ SELF_USE_MODE: "on" });
+    eq(off.selfUseMode, false, "默认不开自用模式（不泄露内部指引）");
+    eq(hintFor(off, "把 streamPolicy 改成 aggregate"), "", "自用关闭时 hint 为空");
+    ok(hintFor(on, "把 streamPolicy 改成 aggregate").includes("streamPolicy"), "自用开启时才带内部提示");
+    eq(detailFor(off, "去面板改 streamPolicy", "服务暂不可用"), "服务暂不可用", "对外只给通用错误");
+    eq(detailFor(on, "去面板改 streamPolicy", "服务暂不可用"), "去面板改 streamPolicy", "自用时给详细指引");
+
+    /* 账号查重：同工作区（account_id 相同）但不同用户必须算两个账号 */
+    const { openDb } = await import("../server/store/db.ts");
+    const { createAccount, findSameOauthAccount } = await import("../server/store/accounts.ts");
+    const fs2 = await import("node:fs");
+    const path2 = await import("node:path");
+    const dir = path2.join(TMPBASE, "dedupe-" + Date.now());
+    fs2.mkdirSync(dir, { recursive: true });
+    const db = openDb(dir);
+    const a1 = createAccount(db, { name: "甲", email: "a@x.com", accountId: "acct_shared", userId: "user_a", authMode: "oauth", accessToken: "t1", refreshToken: "r1" });
+    const dup = findSameOauthAccount(db, { accountId: "acct_shared", userId: "user_a", email: "a@x.com" });
+    eq(dup?.id, a1.id, "同一个人再次登录 → 命中已有账号（更新令牌，不新建）");
+    const other = findSameOauthAccount(db, { accountId: "acct_shared", userId: "user_b", email: "b@x.com" });
+    eq(other, null, "同工作区的另一个用户 → 不算重复（这就是第二个账号加不进去的根因）");
+    const a2 = createAccount(db, { name: "乙", email: "b@x.com", accountId: "acct_shared", userId: "user_b", authMode: "oauth", accessToken: "t2", refreshToken: "r2" });
+    ok(a2.id !== a1.id, "两个账号真的都在库里（id 不同）");
+    db.raw.close();
+  }
+
   console.log("[unit] 上游错误信息拆壳");
   {
     const { classifyFailure } = await import("../server/pool/exhaustion.ts");
@@ -1189,7 +1220,8 @@ async function smokeTests(): Promise<void> {
   const denied = await r.json();
   eq(r.status, 403, "白名单不含 responses → 403");
   eq(denied.error?.code, "endpoint_not_allowed", "错误码 endpoint_not_allowed");
-  ok(String(denied.error?.message).includes("chat"), "错误里指出当前白名单有哪些");
+  ok(!String(denied.error?.message).includes("protocols"), "对外错误不泄露内部配置名");
+  eq(String(denied.error?.message), "当前凭据无权调用该接口", "非自用模式只给通用话术（不列白名单）");
   r = await fetch(base + "/v1/models", { headers: { authorization: "Bearer " + chatOnly.key } });
   eq(r.status, 403, "models 不在白名单同样被拒");
 
@@ -1270,6 +1302,13 @@ async function smokeTests(): Promise<void> {
   });
   eq(r.status, 400, "chat 入口同样拒绝非流式");
   eq((await r.json()).error?.code, "stream_required", "chat 的错误码也是 stream_required");
+
+  /* 被网关拒绝的请求也要进日志（否则面板上"这次请求从没发生过"） */
+  await new Promise((res2) => setTimeout(res2, 120));
+  r = await fetch(base + "/panel/api?action=logs&limit=50", { headers: { "x-admin-token": "adm_test" } });
+  const logRows = (await r.json()).logs ?? [];
+  ok(logRows.some((x: any) => x.errorCode === "stream_required"), "stream_required 被拒的请求进了请求日志");
+  ok(logRows.some((x: any) => x.outcome === "client_error"), "拒绝类请求标成 client_error（不是 ok）");
 
   /* 切成 aggregate：网关替老客户端把流聚合成 JSON（下面这些断言验证这条兼容路径） */
   app.ctx.cfg.streamPolicy = "aggregate";

@@ -1,4 +1,5 @@
 import { all, get, run, type Db } from "./db.ts";
+import { markLogged } from "./reqlog.ts";
 import { nowSec } from "../utils.ts";
 import type { RequestLogRow, TokenUsage } from "../types.ts";
 
@@ -13,6 +14,18 @@ export interface LogQuery {
 }
 
 export function insertRequestLog(db: Db, row: Partial<RequestLogRow> & { reqId: string; ts: number }): void {
+  try {
+    insertRequestLogUnsafe(db, row);
+    markLogged(row.reqId);
+  } catch (e: any) {
+    /* 日志写失败不该影响请求本身；但要留痕，不然"为什么没日志"永远查不出来 */
+    try {
+      console.error("[cgw] 写请求日志失败 req=" + row.reqId + ": " + (e?.message ?? e));
+    } catch { /* ignore */ }
+  }
+}
+
+function insertRequestLogUnsafe(db: Db, row: Partial<RequestLogRow> & { reqId: string; ts: number }): void {
   const u: TokenUsage = row.usage ?? { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
   run(db,
     `INSERT INTO request_logs (req_id, ts, protocol, model, sent_model, response_model, model_audit, engine_ok, account_id, key_id,

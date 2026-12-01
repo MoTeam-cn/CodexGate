@@ -18,6 +18,7 @@ import { observeRateLimitHeaders } from "../pool/usage.ts";
 import { relayTurnState } from "../pool/turn-state.ts";
 import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "../translate/reasoning.ts";
 import { collectResponseSse } from "../translate/collect.ts";
+import { hintFor } from "../selfuse.ts";
 import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
 import { today } from "../store/keys.ts";
 import { getAccount } from "../store/accounts.ts";
@@ -32,6 +33,23 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
   const started = Date.now();
   const key = auth.apiKey;
   const clientPairs = rawHeaderPairs(req.rawHeaders);
+
+  /** 日志里用的模型名（解析出 body 之后再填） */
+  let logModel = "";
+  /**
+   * 网关自己拒绝的请求也要进日志 —— 否则面板上"这次请求从来没发生过"。
+   * （上游报错/成功日志在下面各分支里；这里专管提前 return 的那些）
+   */
+  const reject = (o: { status: number; code: string; message: string; type?: string }): void => {
+    insertRequestLog(db, {
+      reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel: logModel,
+      status: o.status, outcome: o.status >= 500 ? "upstream_error" : "client_error", errorCode: o.code,
+      latencyMs: Date.now() - started, accountId: null, keyId: key?.id ?? null,
+      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+      detail: o.message.slice(0, 600)
+    });
+    sendError(res, { ...o, type: o.type ?? "invalid_request_error", requestId: reqId });
+  };
 
   if (!isGuardExempt(req.method ?? "POST", req.url ?? "")) {
     const enforce = key ? key.useCodexFingerprint : true;
@@ -66,10 +84,10 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
    * 想兼容老客户端就把 streamPolicy 改成 aggregate，由网关聚合成 JSON。
    */
   if (!clientWantsStream && cfg.streamPolicy === "reject") {
-    sendError(res, {
-      status: 400, code: "stream_required", type: "invalid_request_error", requestId: reqId,
-      message: "本网关是 Codex 版，只支持流式：请在请求体里加 \"stream\": true。"
-        + "（若客户端不会发流式，把设置里的 streamPolicy 改成 aggregate，由网关把流式响应聚合成 JSON）"
+    reject({
+      status: 400, code: "stream_required",
+      message: "本网关只支持流式响应：请在请求里设置 \"stream\": true。"
+        + hintFor(cfg, "自用提示：若客户端不会发流式，把设置里的 streamPolicy 改成 aggregate，由网关把 SSE 聚合成 JSON")
     });
     return;
   }
@@ -82,12 +100,15 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
   const fingerprint = promptFingerprint(body, String(body.model ?? ctx.models.firstSlug()));
 
   const requestedModel = String(body.model ?? ctx.models.firstSlug());
+  logModel = requestedModel;
+
+
   if (cfg.modelDisabled.includes(requestedModel)) {
-    sendError(res, { status: 404, code: "model_not_found", requestId: reqId, message: "模型 " + requestedModel + " 已被网关隐藏" });
+    reject({ status: 404, code: "model_not_found", message: "模型 " + requestedModel + " 已被网关隐藏" });
     return;
   }
   if (key && key.modelAllow.length && !key.modelAllow.includes(requestedModel)) {
-    sendError(res, { status: 403, code: "model_not_allowed", requestId: reqId, message: "该 Key 不允许使用模型 " + requestedModel });
+    reject({ status: 403, code: "model_not_allowed", message: "该 Key 不允许使用模型 " + requestedModel });
     return;
   }
 
@@ -99,7 +120,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       if (est > budget) {
         const msg = "估算输入 " + est + " tokens 超过模型窗口预算 " + budget + "（context_window=" + limit + "）";
         if (cfg.contextGuard === "block") {
-          sendError(res, { status: 400, code: "context_length_exceeded", type: "invalid_request_error", requestId: reqId, message: msg });
+          reject({ status: 400, code: "context_length_exceeded", message: msg });
           return;
         }
         log.warn(msg);
@@ -121,12 +142,13 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
 
     if (!pick.account) {
       if (pick.outcome === "broken") {
-        sendError(res, {
-          status: 409, code: "session_bound_account_unavailable", type: "invalid_request_error", requestId: reqId,
-          message: "该会话已绑定账号 " + pick.boundAccountId + "，" + pick.reason + "。REASONING_CONFLICT=strict 下不换号，请新开一个 thread 或改用 strip 模式。"
+        reject({
+          status: 409, code: "session_bound_account_unavailable",
+          message: "该会话已绑定账号 " + pick.boundAccountId + "，" + pick.reason + "。"
+            + hintFor(cfg, "自用提示：REASONING_CONFLICT=strict 下不换号，请新开一个 thread 或改用 strip 模式")
         });
       } else {
-        sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
+        reject({ status: 503, code: "no_available_account", type: "server_error", message: "号池没有可用账号（或都被接口白名单挡住了）" });
       }
       return;
     }
@@ -246,7 +268,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
           clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
           detail: truncate(collected.error ?? "聚合失败", 400)
         });
-        sendError(res, { status: 502, code: "invalid_upstream_response", type: "server_error", requestId: reqId, message: "上游没有返回完整响应：" + (collected.error ?? "未知") });
+        reject({ status: 502, code: "invalid_upstream_response", type: "server_error", message: "上游没有返回完整响应：" + (collected.error ?? "未知") });
         return;
       }
       const audit = new ModelAudit();

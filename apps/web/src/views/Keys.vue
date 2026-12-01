@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tableScrollX } from "@/table.ts";
 import { h, onMounted, ref } from "vue";
 import {
   NAlert, NButton, NCard, NCheckbox, NDataTable, NEmpty, NForm, NFormItem, NInput, NModal,
@@ -203,6 +204,8 @@ const columns: DataTableColumns<KeyRow> = [
     })
   }
 ];
+const scrollX = tableScrollX(columns as any);
+
 
 onMounted(() => { void load(); void loadModels(); });
 </script>
@@ -287,7 +290,7 @@ onMounted(() => { void load(); void loadModels(); });
           :bordered="false"
           size="small"
           :row-key="(r: KeyRow) => r.id"
-          :scroll-x="980"
+          :scroll-x="scrollX"
         />
         <n-space v-else vertical :size="10">
           <n-card v-for="r in rows" :key="r.id" size="small" embedded>

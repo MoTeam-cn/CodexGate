@@ -3,7 +3,7 @@ import { configFilePath, ensureConfigFile, loadConfigFile, isHotKey, coerceValue
 import { openDb } from "./store/db.ts";
 import { createLogger } from "./logger.ts";
 import { RuntimeLogBuffer } from "./store/logs.ts";
-import { listAccounts, createAccount, findAccountByAccountId, updateAccountTokens, isHealthy } from "./store/accounts.ts";
+import { listAccounts, createAccount, findSameOauthAccount, updateAccountTokens, isHealthy } from "./store/accounts.ts";
 import { Scheduler } from "./pool/scheduler.ts";
 import { CredentialManager } from "./pool/credentials.ts";
 import { refreshAccountUsage } from "./pool/usage.ts";
@@ -60,7 +60,7 @@ export async function createApp(env: Record<string, string | undefined>): Promis
   const oauth = new OAuthCallbackServer(cfg, log, async (code, verifier, redirectUri) => {
     const set = await exchangeCode(cfg, code, verifier, redirectUri);
     const info = parseIdToken(set.idToken);
-    const existing = info.accountId ? findAccountByAccountId(db, info.accountId) : null;
+    const existing = findSameOauthAccount(db, info);
     if (existing) {
       updateAccountTokens(db, existing.id, { accessToken: set.accessToken, refreshToken: set.refreshToken ?? undefined, idToken: set.idToken ?? undefined });
       void models.refreshAccount(existing.id, true).catch(() => {});
@@ -68,7 +68,7 @@ export async function createApp(env: Record<string, string | undefined>): Promis
     }
     const acc = createAccount(db, {
       name: info.name ?? info.email ?? "oauth-" + uuidv4().slice(0, 6),
-      email: info.email, planType: info.planType, accountId: info.accountId,
+      email: info.email, planType: info.planType, accountId: info.accountId, userId: info.userId,
       authMode: "oauth", accessToken: set.accessToken, refreshToken: set.refreshToken, idToken: set.idToken,
       fingerprintSeed: uuidv4()
     });

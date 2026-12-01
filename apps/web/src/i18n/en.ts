@@ -291,5 +291,9 @@ export const en: Record<string, string> = {
   "settings.streamPolicy": "Non-stream requests",
   "settings.streamPolicyReject": "Reject (recommended, Codex-only)",
   "settings.streamPolicyAggregate": "Aggregate into JSON",
-  "settings.streamPolicyHint": "The upstream is stream-only. reject: clients must send stream:true, otherwise a 400 explains what to do. aggregate: the gateway streams upstream and assembles the SSE into JSON (works for legacy clients, no real incremental output)."
+  "settings.streamPolicyHint": "The upstream is stream-only. reject: clients must send stream:true, otherwise a 400 explains what to do. aggregate: the gateway streams upstream and assembles the SSE into JSON (works for legacy clients, no real incremental output).",
+  "settings.selfUse": "Self-use mode",
+  "settings.selfUseHint": "When on, error messages include hints like \"change this setting in the panel\". Keep it off for a shared gateway so clients never learn internal variable names.",
+  "account.created": "Account #{id} added",
+  "account.updated": "Account already existed — tokens updated (#{id})"
 };

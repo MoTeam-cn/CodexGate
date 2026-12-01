@@ -11,6 +11,7 @@ import { classifyFailure } from "../pool/exhaustion.ts";
 import { chatToResponses } from "../translate/chat-to-responses.ts";
 import { collectResponseSse } from "../translate/collect.ts";
 import { stripUnsupported } from "../upstream/normalize.ts";
+import { hintFor } from "../selfuse.ts";
 import { translateFrame, responseToChat, newState } from "../translate/responses-to-chat.ts";
 import { ModelAudit, modelVerdict, usageFromResponseBody } from "../audit/model-audit.ts";
 import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
@@ -44,6 +45,18 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     return;
   }
 
+  /** 网关自己拒绝也要进日志（详见 responses.ts 里同名工具） */
+  const reject = (o: { status: number; code: string; message: string; type?: string }): void => {
+    insertRequestLog(db, {
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model,
+      status: o.status, outcome: o.status >= 500 ? "upstream_error" : "client_error", errorCode: o.code,
+      latencyMs: Date.now() - started, accountId: null, keyId: key?.id ?? null,
+      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+      detail: o.message.slice(0, 600)
+    });
+    sendError(res, { ...o, type: o.type ?? "invalid_request_error", requestId: reqId });
+  };
+
   const sessionKey = sessionKeyOf({
     threadId: headerValue(req.headers["thread-id"] as any),
     sessionId: headerValue(req.headers["session-id"] as any) || headerValue(req.headers["x-session-id"] as any),
@@ -53,10 +66,10 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
 
   const clientWantsStream = chatReq.stream === true;
   if (!clientWantsStream && cfg.streamPolicy === "reject") {
-    sendError(res, {
-      status: 400, code: "stream_required", type: "invalid_request_error", requestId: reqId,
-      message: "本网关是 Codex 版，只支持流式：请在请求体里加 \"stream\": true。"
-        + "（若客户端不会发流式，把设置里的 streamPolicy 改成 aggregate，由网关把流式响应聚合成 JSON）"
+    reject({
+      status: 400, code: "stream_required",
+      message: "本网关只支持流式响应：请在请求里设置 \"stream\": true。"
+        + hintFor(cfg, "自用提示：若客户端不会发流式，把设置里的 streamPolicy 改成 aggregate，由网关把 SSE 聚合成 JSON")
     });
     return;
   }
@@ -69,12 +82,12 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   if (strippedParams.dropped.length) log.warn("chat 请求剥掉了上游不支持的参数：" + strippedParams.dropped.join(","));
   const pick = scheduler.pick({ sessionKey: sessionKey.key, kind: sessionKey.kind, exclude: new Set(), keyMode: key?.reasoningConflict ?? null, model, protocol: "chat" });
   if (!pick.account) {
-    sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
+    reject({ status: 503, code: "no_available_account", type: "server_error", message: "号池没有可用账号（或都被接口白名单挡住了）" });
     return;
   }
   const account = await ctx.credentials.ensure(pick.account.id).catch(() => null);
   if (!account) {
-    sendError(res, { status: 502, code: "credential_unavailable", type: "server_error", requestId: reqId, message: "账号凭据不可用" });
+    reject({ status: 502, code: "credential_unavailable", type: "server_error", message: "账号凭据不可用" });
     return;
   }
 

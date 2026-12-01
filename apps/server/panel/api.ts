@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readJson } from "../http/body.ts";
 import { sendJson, sendError } from "../http/respond.ts";
 import { adminAuthorized } from "../auth.ts";
-import { listAccounts, getAccount, deleteAccount, reviveAccount, setWeight, setAccountProtocols, createAccount, findAccountByAccountId, updateAccountTokens } from "../store/accounts.ts";
+import { listAccounts, getAccount, deleteAccount, reviveAccount, setWeight, setAccountProtocols, createAccount, findSameOauthAccount, updateAccountTokens } from "../store/accounts.ts";
 import { listKeys, createKey, deleteKey, setKeyEnabled, setKeyProtocols, splitProtocols } from "../store/keys.ts";
 import { queryRequestLogs, auditSummary, tokenSummary } from "../store/logs.ts";
 import { allSettings, setSetting } from "../store/settings.ts";
@@ -135,15 +135,15 @@ export async function handlePanelApi(
         const { refreshAccessToken } = await import("../oauth.ts");
         const set = await refreshAccessToken(cfg, refreshToken, "forced");
         const info = parseIdToken(set.idToken);
-        const existing = info.accountId ? findAccountByAccountId(db, info.accountId) : null;
+        const existing = findSameOauthAccount(db, info);
         if (existing) {
           updateAccountTokens(db, existing.id, { accessToken: set.accessToken, refreshToken: set.refreshToken ?? refreshToken, idToken: set.idToken ?? undefined });
           sendJson(res, 200, { ok: true, id: existing.id, updated: true });
           return;
         }
         const acc = createAccount(db, {
-          name: info.email ?? "oauth-" + uuidv4().slice(0, 6),
-          email: info.email, planType: info.planType, accountId: info.accountId,
+          name: info.name ?? info.email ?? "oauth-" + uuidv4().slice(0, 6),
+          email: info.email, planType: info.planType, accountId: info.accountId, userId: info.userId,
           authMode: "oauth", accessToken: set.accessToken,
           refreshToken: set.refreshToken ?? refreshToken, idToken: set.idToken,
           fingerprintSeed: uuidv4()

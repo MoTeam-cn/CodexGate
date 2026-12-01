@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   email TEXT,
   plan_type TEXT,
   account_id TEXT,
+  user_id TEXT,
   auth_mode TEXT NOT NULL DEFAULT 'oauth',
   access_token TEXT,
   refresh_token TEXT,
@@ -173,6 +174,7 @@ export function openDb(dataDir: string): Db {
   /* 协议白名单：空字符串 = 不限制；否则是逗号分隔的 responses,chat,images,models,usage */
   ensureColumn(raw, "accounts", "protocols", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(raw, "api_keys", "protocols", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(raw, "accounts", "user_id", "TEXT");
   return { raw, path: file };
 }
 

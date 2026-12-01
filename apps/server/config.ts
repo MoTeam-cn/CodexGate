@@ -115,6 +115,8 @@ export function loadConfig(env: Env): Config {
     probeEnabled: bool(env.PROBE_ENABLED, false),
     probeIntervalSec: Math.max(60, num(env.PROBE_INTERVAL_SEC, 300)),
 
+    /* 自用模式：开启后错误信息里才会带"去面板改 xxx"这类内部指引；对外的网关不该泄露这些 */
+    selfUseMode: bool(env.SELF_USE_MODE, false),
     /* 非流式请求怎么处理：reject=直接拒（本网关是 codex 版，只认流式）/ aggregate=网关聚合 */
     streamPolicy: String(env.STREAM_POLICY ?? "reject").toLowerCase() === "aggregate" ? "aggregate" : "reject",
     tokenAutoRefresh: String(env.TOKEN_AUTO_REFRESH ?? "on").toLowerCase() !== "off",

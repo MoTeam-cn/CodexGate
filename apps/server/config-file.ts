@@ -14,7 +14,7 @@ export const HOT_KEYS = [
   "reasoningConflict", "telemetryInspect",
   "modelValidation", "modelDisabled", "contextGuard", "contextHeadroom",
   "imageModel", "imageModels",
-  "updateRepo", "updateApiBase", "updateUseProxy", "updateCacheSec",
+  "updateRepo", "updateApiBase", "updateUseProxy", "updateCacheSec", "selfUseMode",
   "modelAuditMode", "modelAuditAlertPct",
   "bodyNormalize", "egressBlockLoc", "ipCheckMode",
   "probeEnabled", "probeIntervalSec",
@@ -54,7 +54,7 @@ const KEY_TO_ENV: Record<string, string> = {
   updateRepo: "UPDATE_REPO", updateApiBase: "UPDATE_API_BASE",
   updateUseProxy: "UPDATE_USE_PROXY", updateCacheSec: "UPDATE_CACHE_SEC",
   tokenAutoRefresh: "TOKEN_AUTO_REFRESH", tokenRefreshIntervalSec: "TOKEN_REFRESH_INTERVAL_SEC",
-  streamPolicy: "STREAM_POLICY",
+  streamPolicy: "STREAM_POLICY", selfUseMode: "SELF_USE_MODE",
   tokenRefreshLeadSec: "TOKEN_REFRESH_LEAD_SEC",
   modelAuditMode: "MODEL_AUDIT_MODE", modelAuditAlertPct: "MODEL_AUDIT_ALERT_PCT",
   engineSignals: "ENGINE_FINGERPRINT_SIGNALS", probeEnabled: "PROBE_ENABLED", probeIntervalSec: "PROBE_INTERVAL_SEC",
@@ -160,6 +160,7 @@ hot:
   tokenRefreshIntervalSec: ${cfg.tokenRefreshIntervalSec}
   tokenRefreshLeadSec: ${cfg.tokenRefreshLeadSec}
   streamPolicy: "${cfg.streamPolicy}"
+  selfUseMode: ${cfg.selfUseMode}
   modelAuditMode: "${cfg.modelAuditMode}"        # log | block | off
   modelAuditAlertPct: ${cfg.modelAuditAlertPct}
   egressBlockLoc: [${cfg.egressBlockLoc.map((x) => '"' + x + '"').join(", ")}]

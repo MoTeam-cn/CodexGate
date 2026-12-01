@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tableScrollX } from "@/table.ts";
 import { h, onMounted, ref } from "vue";
 import { NAlert, NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, type DataTableColumns } from "naive-ui";
 import { call, fmtTime } from "@/api";
@@ -32,6 +33,8 @@ const columns: DataTableColumns<BindingRow> = [
   { title: "过期", key: "expiresAt", width: 160, render: (r) => fmtTime(r.expiresAt) },
   { title: "来源", key: "reason", width: 110, render: (r) => (r.reason === "pick" ? "调度分配" : r.reason === "reuse" ? "复用" : r.reason === "turn_state" ? "轮次状态" : r.reason) }
 ];
+const scrollX = tableScrollX(columns as any);
+
 
 onMounted(load);
 </script>
@@ -61,7 +64,7 @@ onMounted(load);
         size="small"
         :row-key="(r: BindingRow) => r.sessionKey"
         :max-height="560"
-        :scroll-x="860"
+        :scroll-x="scrollX"
       />
 
       <n-space v-else vertical :size="8">
