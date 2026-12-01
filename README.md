@@ -1,5 +1,10 @@
 # CodexGate
 
+[![docker](https://github.com/MoTeam-cn/CodexGate/actions/workflows/docker.yml/badge.svg)](https://github.com/MoTeam-cn/CodexGate/actions/workflows/docker.yml)
+[![ci](https://github.com/MoTeam-cn/CodexGate/actions/workflows/ci.yml/badge.svg)](https://github.com/MoTeam-cn/CodexGate/actions/workflows/ci.yml)
+[![ghcr](https://img.shields.io/badge/ghcr.io-moteam--cn%2Fcodexgate-blue)](https://github.com/MoTeam-cn/CodexGate/pkgs/container/codexgate)
+
+
 把多个 ChatGPT（Codex）账号聚合成号池，对外只暴露标准 OpenAI 协议。
 **Fastify 5（插件化）+ Vue 3 + naive-ui + TypeScript**。
 
@@ -133,7 +138,15 @@ volumes:
   codexgate-data:
 ```
 
-面板：`http://<host>:8787/panel`（前端用哈希路由，刷新不会丢当前页，形如 `/panel#/accounts`）。
+> 仓库是私有的，GHCR 包默认继承私有可见性。别人要拉就先登录，或把包的可见性改成 Public
+> （GitHub → 个人/组织设置 → Packages → codexgate → Change visibility）：
+>
+> ```bash
+> echo <带 read:packages 的 PAT> | docker login ghcr.io -u <你的用户名> --password-stdin
+> ```
+
+面板：`http://<host>:8787/panel`。前端走**哈希路由**，刷新不会丢当前页：
+`/panel#/accounts`、`#/keys`、`#/logs`、`#/settings`、`#/overview`、`#/sticky`、`#/runtime`。
 首次启动会在 `/data/config.yaml` 生成带注释的配置；改「需重启」的项要重建容器。
 
 自建镜像：
