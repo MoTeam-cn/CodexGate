@@ -1,9 +1,10 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 import { sendError } from "./respond.ts";
-import healthPlugin from "./plugins/health.ts";
+import { applyApiHeaders, applyHtmlHeaders } from "./headers.ts";
 import v1Plugin from "./plugins/v1.ts";
 import secureApiPlugin from "./plugins/secure-api.ts";
 import panelStaticPlugin from "./plugins/panel-static.ts";
@@ -17,7 +18,6 @@ const FALLBACK_HTML = path.resolve(HERE, "../panel/panel.html");
  * 组装 Fastify 实例。
  *
  * 结构（全部走插件，方便单测与复用）：
- *   healthPlugin        /healthz、/            （普通 handler + response schema）
  *   v1Plugin            /v1/**                 （SSE/自管 body 的路由用 route 级 onRequest 抢流）
  *   secureApiPlugin     {panelPath}/api/**     （加密通道 + 初始化/登录 + 旧 action 兼容）
  *   panelStaticPlugin   {panelPath}/**         （面板本身，哈希路由 #/xxx；未知路径 404）
@@ -27,6 +27,8 @@ const FALLBACK_HTML = path.resolve(HERE, "../panel/panel.html");
 export function buildFastify(ctx: AppContext): FastifyInstance {
   const f = Fastify({
     logger: false,
+    /* 短 id：cgw_1a2b3c4d5e6f7a8b（进响应头，也进日志，便于报障对号） */
+    genReqId: () => "cgw_" + crypto.randomBytes(8).toString("hex"),
     bodyLimit: ctx.cfg.maxBodyBytes,
     trustProxy: true,
     ajv: { customOptions: { removeAdditional: false } }
@@ -46,7 +48,6 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
     return undefined;
   });
 
-  f.register(healthPlugin, { ctx, distDir: DIST });
   f.register(v1Plugin, { ctx });
   f.register(secureApiPlugin, { ctx });
   f.register(panelStaticPlugin, { panelPath: ctx.cfg.panelPath, distDir: DIST, fallbackHtml: FALLBACK_HTML });
@@ -68,6 +69,7 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
     const wantsHtml = accept.includes("text/html") && !accept.includes("application/json");
     if (wantsHtml) {
       const panel = ctx.cfg.panelPath + "/";
+      applyHtmlHeaders(reply.raw, String(request.id));
       reply.code(404).type("text/html; charset=utf-8").send(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>404 · CodexGate</title>
 <style>
@@ -83,12 +85,13 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
 <body><div class="box">
   <div class="code">404</div>
   <p>这个路径不存在：<code>${request.url}</code></p>
-  <p>管理面板在 <a href="${panel}">${panel}</a>；API 是 <code>/v1</code>；探活是 <code>/healthz</code>。</p>
+  <p>管理面板在 <a href="${panel}">${panel}</a>；API 是 <code>/v1</code>。</p>
 </div></body></html>`);
       return;
     }
+    applyApiHeaders(reply.raw, String(request.id));
     reply.code(404).type("application/json; charset=utf-8").send({
-      error: { message: "not found: " + request.method + " " + request.url, type: "invalid_request_error", code: "not_found" }
+      error: { message: "not found: " + request.method + " " + request.url, type: "invalid_request_error", code: "not_found", request_id: String(request.id) }
     });
   });
 

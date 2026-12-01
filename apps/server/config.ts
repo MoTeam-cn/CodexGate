@@ -37,10 +37,10 @@ function parseSignals(raw: string | undefined): EngineSignal[] {
   }
 }
 
-const RESERVED_PATHS = new Set(["/", "/v1", "/healthz", "/api", "/assets"]);
+const RESERVED_PATHS = new Set(["/", "/v1", "/api", "/assets"]);
 
 /**
- * 面板挂载路径：必须以 / 开头、不带结尾斜杠；不允许占用 /v1、/healthz 这类保留路径
+ * 面板挂载路径：必须以 / 开头、不带结尾斜杠；不允许占用 /v1、/api 这类保留路径
  * （面板要独立于根域，所以默认 /panel，改它需要重启）。
  */
 export function normalizePanelPath(raw: string): string {

@@ -11,7 +11,6 @@
 http://<host>:8787/panel/           面板本体（哈希路由 #/xxx）
 http://<host>:8787/panel/api        加密接口
 http://<host>:8787/v1               客户端 API（根域）
-http://<host>:8787/healthz          探活（根域）
 ```
 
 挂载路径：`panelPath`（默认 `/panel`，restart 级；接口与静态资源都跟着它搬）。

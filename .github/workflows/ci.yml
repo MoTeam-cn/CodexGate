@@ -27,7 +27,6 @@ jobs:
         run: |
           IP_CHECK=off PORT=8899 ADMIN_TOKEN=ci DATA_DIR=./.ci-data node server/index.ts > server.log 2>&1 &
           sleep 3
-          curl -fsS http://127.0.0.1:8899/healthz
           curl -fsS http://127.0.0.1:8899/panel/ | grep -q CodexGate
           # 根域不放面板：应当是 404
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8899/)" = "404"

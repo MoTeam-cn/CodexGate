@@ -11,6 +11,10 @@ export type RawHandler = (req: IncomingMessage, res: ServerResponse, request: Fa
 export function raw(h: RawHandler) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     reply.hijack();
+    /* 自管响应也要有 request-id，方便用户报障时对照 */
+    if (!reply.raw.headersSent && !reply.raw.getHeader("x-request-id")) {
+      reply.raw.setHeader("x-request-id", String(request.id));
+    }
     try {
       await h(request.raw, reply.raw, request, reply);
     } catch (e: any) {

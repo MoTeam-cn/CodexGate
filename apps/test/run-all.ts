@@ -662,7 +662,33 @@ async function smokeTests(): Promise<void> {
       ok(plain.ok === true && !!plain.ticket, "浏览器能解出响应并拿到票据");
     }
 
-    /* 9) 面板独立路径：根域不提供面板，未知路径不兜底 */
+    /* 9) 响应头：面板 HTML 有 CSP 且不缓存，接口有不缓存 + request-id，静态资源 immutable */
+    {
+      const htmlRes = await fetch(base + "/panel/");
+      ok((htmlRes.headers.get("content-security-policy") ?? "").includes("default-src 'self'"), "面板 HTML 带 CSP");
+      ok((htmlRes.headers.get("cache-control") ?? "").includes("no-store"), "面板 HTML 不缓存（HTML 锁死旧版本最坑）");
+      ok(htmlRes.headers.get("x-frame-options") === "DENY", "禁止被 iframe 嵌套");
+      ok((htmlRes.headers.get("x-content-type-options") ?? "") === "nosniff", "禁止内容嗅探");
+      ok((htmlRes.headers.get("x-robots-tag") ?? "").includes("noindex"), "面板不被搜索引擎收录");
+
+      const apiRes = await fetch(base + "/panel/api/handshake");
+      ok(/^cgw_[0-9a-f]+$/.test(apiRes.headers.get("x-request-id") ?? ""), "接口响应带 x-request-id（cgw_…）");
+      ok((apiRes.headers.get("cache-control") ?? "").includes("no-store"), "接口响应不缓存");
+
+      const html = await fetch(base + "/panel/").then((r) => r.text());
+      const assetPath = (/\.\/assets\/([\w.-]+\.js)/.exec(html) ?? [])[1];
+      if (assetPath) {
+        const asset = await fetch(base + "/panel/assets/" + assetPath);
+        ok((asset.headers.get("cache-control") ?? "").includes("immutable"), "hash 静态资源 immutable 缓存");
+        ok((asset.headers.get("x-content-type-options") ?? "") === "nosniff", "静态资源也 nosniff");
+      }
+
+      const notFound = await fetch(base + "/", { headers: { accept: "text/html" } });
+      ok((notFound.headers.get("content-security-policy") ?? "").includes("default-src 'self'"), "手写 404 页也带 CSP");
+      ok((notFound.headers.get("cache-control") ?? "").includes("no-store"), "手写 404 页不缓存（CDN 别存）");
+    }
+
+    /* 10) 面板独立路径：根域不提供面板，未知路径不兜底 */
     const panelHome = await fetch(base + "/panel/");
     eq(panelHome.status, 200, "/panel/ 返回面板（根域不放面板）");
     const rootPage = await fetch(base + "/");

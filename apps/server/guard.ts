@@ -35,7 +35,7 @@ const UA_RE = /^(codex_cli_rs|codex-tui|codex_vscode|Codex)[\/ ]/i;
 const ORIGINATOR_OK = /^(codex_cli_rs|codex-tui|codex_vscode|codex_atlas|codex_chatgpt_desktop|Codex .+)$/;
 
 /** 只读元数据端点不守卫（缺头就自己补全成 Codex 的样子） */
-const GUARD_EXEMPT: RegExp[] = [/^\/v1\/models(\/|$)/, /^\/healthz$/, /^\/v1\/usage$/];
+const GUARD_EXEMPT: RegExp[] = [/^\/v1\/models(\/|$)/, /^\/v1\/usage$/];
 
 export function isGuardExempt(method: string, url: string): boolean {
   const m = method.toUpperCase();

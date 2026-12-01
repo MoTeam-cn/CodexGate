@@ -60,14 +60,14 @@ jobs:
           docker build -t codexgate:smoke .
           docker run -d --name smoke -p 8787:8787 -e ADMIN_TOKEN=smoke-token codexgate:smoke
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8787/healthz > /dev/null; then
-              echo "healthz ok"
+            if curl -fsS http://127.0.0.1:8787/panel/ > /dev/null; then
+              echo "panel ok"
               curl -fsS http://127.0.0.1:8787/panel/ | grep -q CodexGate && echo "panel ok"
               echo "root=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/)"
               break
             fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:8787/healthz
+          curl -fsS http://127.0.0.1:8787/panel/ | grep -q CodexGate
           docker logs smoke | tail -20
           docker rm -f smoke

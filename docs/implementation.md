@@ -14,7 +14,6 @@ apps/
     http/
       fastify-app.ts       组装 4 个插件 + setErrorHandler + setNotFoundHandler + WS 降级
       raw.ts               reply.hijack() 的唯一收敛点
-      plugins/health.ts    /healthz（response schema）、/
       plugins/v1.ts        /v1/**，SSE 与自管 body 走 route 级 onRequest
       plugins/panel-api.ts /panel/api
       plugins/panel-static.ts @fastify/static / sendFile / SPA 回退 / 无产物回退
@@ -34,7 +33,6 @@ tools/rustls-transport/    可选边车（rustls 出口）
 ```ts
 const f = Fastify({ logger: false, bodyLimit, trustProxy: true });
 f.addHook("onRequest", ...)                     // 唯一全局 hook：WS 升级 → 400
-f.register(healthPlugin, { ctx, distDir })      // /healthz、/
 f.register(v1Plugin, { ctx })                   // /v1/**
 f.register(panelApiPlugin, { ctx })             // /panel/api
 f.register(panelStaticPlugin, { distDir, fallbackHtml })

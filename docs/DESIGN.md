@@ -71,7 +71,7 @@ OAuth：`https://auth.openai.com/oauth/authorize` + PKCE(S256) + `redirect_uri=h
 | POST | `/v1/chat/completions` | 阶段 6，转译层 |
 | POST | `/v1/messages` | 阶段 6，Anthropic 协议转译（给 Claude Code 指过来用） |
 | GET | `/panel`、`/panel/api` | 面板 |
-| GET | `/healthz`、`/v1/usage` | 探活与网关自报额度（面板同源数据） |
+| GET | `/v1/usage` | 网关自报额度（面板同源数据） |
 
 ### 4.2 客户端接入（真 codex 客户端）
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import fp from "fastify-plugin";
 import fastifyStatic from "@fastify/static";
+import { applyAssetHeaders, applyHtmlHeaders } from "../headers.ts";
 import type { FastifyInstance } from "fastify";
 
 export interface PanelStaticOptions {
@@ -32,7 +33,9 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
       if (!fs.existsSync(opts.fallbackHtml)) {
         return reply.code(500).type("text/plain; charset=utf-8").send("面板未构建：在 apps/web 里 npm install && npm run build");
       }
-      return reply.type("text/html; charset=utf-8").header("cache-control", "no-store").send(fs.readFileSync(opts.fallbackHtml));
+      reply.raw.getHeader("content-type") ?? reply.type("text/html; charset=utf-8");
+      applyHtmlHeaders(reply.raw);
+      return reply.send(fs.readFileSync(opts.fallbackHtml));
     });
     return;
   }
@@ -42,10 +45,25 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
     prefix: base + "/",
     wildcard: false,
     index: false,
-    cacheControl: false
+    cacheControl: false,
+    /* wildcard:false 时 @fastify/static 会给每个文件单独注册路由，
+       所以缓存头必须在这个钩子里设（路由处理器根本碰不到这些请求） */
+    setHeaders: (reply: any, filePath: string) => {
+      const rid = String(reply.request?.id ?? "");
+      if (path.extname(filePath).toLowerCase() === ".html") applyHtmlHeaders(reply.raw, rid);
+      else {
+        applyAssetHeaders(reply.raw);
+        if (rid && !reply.raw.getHeader("x-request-id")) reply.raw.setHeader("x-request-id", rid);
+      }
+    }
   });
 
-  f.get(base + "/", async (_request, reply) => reply.header("cache-control", "no-store").sendFile("index.html"));
+  f.get(base + "/", async (request, reply) => {
+    /* 面板 HTML 必须不缓存：index.html 引的是带 hash 的资源，缓存了就会锁死旧版本 */
+    applyHtmlHeaders(reply.raw, String(request.id));
+    reply.type("text/html; charset=utf-8");
+    return reply.sendFile("index.html");
+  });
 
   /* 只有真实存在的文件才直出；其余一律 404（哈希路由不需要服务端回退） */
   f.get(base + "/*", async (request, reply) => {
@@ -54,9 +72,9 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
       const candidate = path.resolve(opts.distDir, rel);
       const inside = candidate === opts.distDir || candidate.startsWith(opts.distDir + path.sep);
       if (inside && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        const ext = path.extname(candidate).toLowerCase();
-        const cache = ext === ".html" ? "no-store" : "public, max-age=31536000, immutable";
-        return reply.header("cache-control", cache).sendFile(rel);
+        if (path.extname(candidate).toLowerCase() === ".html") applyHtmlHeaders(reply.raw, String(request.id));
+        else applyAssetHeaders(reply.raw);
+        return reply.sendFile(rel);
       }
     }
     return reply.code(404).type("application/json; charset=utf-8").send({
