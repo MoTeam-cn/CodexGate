@@ -210,6 +210,16 @@ const scrollX = tableScrollX(columns as any);
 onMounted(() => { void load(); void loadModels(); });
 </script>
 
+<style scoped>
+/* 同 Accounts：这里只量宽度/裁溢出，横向滚动交给表格自己 */
+.table-holder {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+</style>
+
 <template>
   <div class="page">
     <n-card size="small" title="签发新 Key">
@@ -283,15 +293,16 @@ onMounted(() => { void load(); void loadModels(); });
       <n-empty v-else-if="!rows.length" description="还没有 Key，上面签发一个" style="padding: 26px 0" />
 
       <template v-else>
-        <n-data-table
-          v-if="!isMobile"
-          :columns="columns"
-          :data="rows"
-          :bordered="false"
-          size="small"
-          :row-key="(r: KeyRow) => r.id"
-          :scroll-x="scrollX"
-        />
+        <div v-if="!isMobile" class="table-holder">
+  <n-data-table
+            :columns="columns"
+            :data="rows"
+            :bordered="false"
+            size="small"
+            :row-key="(r: KeyRow) => r.id"
+            :scroll-x="scrollX"
+          />
+</div>
         <n-space v-else vertical :size="10">
           <n-card v-for="r in rows" :key="r.id" size="small" embedded>
             <div class="row" style="justify-content: space-between">

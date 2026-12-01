@@ -1166,21 +1166,33 @@ async function smokeTests(): Promise<void> {
   const key = await r.json();
   ok(typeof key.key === "string" && key.key.startsWith("sk-cgw-"), "面板签发 Key");
 
-  // 面板的生图自检接口：真发一次 /images/generations
-  r = await fetch(base + "/panel/api?action=image.test", {
-    method: "POST", headers: admin, body: JSON.stringify({ model: "gpt-image-1" })
-  });
-  const imgOk = await r.json();
-  ok(imgOk.ok === true, "生图自检接口通过（模型 id 与账号权限都对）");
-  eq(imgOk.format, "png", "自检拿到 png");
-  ok(imgOk.bytes > 50, "自检拿到真实图片字节");
+  /* 面板的生图自检：现在起后台任务立刻返回 taskId（生图几十秒，同步等会被 CDN 切掉） */
+  const runImageTask = async (body: any) => {
+    const started = await (await fetch(base + "/panel/api?action=image.test", {
+      method: "POST", headers: admin, body: JSON.stringify(body)
+    })).json();
+    ok(typeof started.taskId === "string" && started.taskId.startsWith("task_"), "生图自检立刻返回 taskId（不等生图）");
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r2) => setTimeout(r2, 120));
+      const st = await (await fetch(base + "/panel/api?action=task.status&id=" + started.taskId, { headers: admin })).json();
+      if (st.status !== "running") return st;
+    }
+    return { status: "timeout", result: null, error: "poll timeout" };
+  };
+
+  const st1 = await runImageTask({ model: "gpt-image-1" });
+  eq(st1.status, "done", "任务完成状态 done");
+  const imgOk = st1.result;
+  ok(imgOk?.ok === true, "生图自检接口通过（模型 id 与账号权限都对）");
+  eq(imgOk?.format, "png", "自检拿到 png");
+  ok(imgOk?.bytes > 50, "自检拿到真实图片字节");
+
   // 允许清单内但上游不支持的模型：转发出去，由上游拒绝，错误要说人话
-  r = await fetch(base + "/panel/api?action=image.test", {
-    method: "POST", headers: admin, body: JSON.stringify({ model: "gpt-image-2" })
-  });
-  const imgBad = await r.json();
-  ok(imgBad.ok === false, "上游不认的模型 → 自检失败");
-  ok(/生图模型|HTTP 404/.test(String(imgBad.message)), "错误信息可读：" + String(imgBad.message).slice(0, 40));
+  const st2 = await runImageTask({ model: "gpt-image-2" });
+  eq(st2.status, "done", "上游拒绝时任务也是 done（结果里带 ok:false）");
+  const imgBad = st2.result;
+  ok(imgBad?.ok === false, "上游不认的模型 → 自检失败");
+  ok(/生图模型|HTTP 404/.test(String(imgBad?.message)), "错误信息可读：" + String(imgBad?.message ?? "").slice(0, 40));
 
   // 不在允许清单里的模型：网关直接拒，不转发
   r = await fetch(base + "/panel/api?action=image.test", {

@@ -1,5 +1,5 @@
 import { computed, onMounted, reactive, ref } from "vue";
-import { call, image, net, type ImageProbeResult, type NetTestResult, type SettingsPayload } from "@/api.ts";
+import { call, image, net, taskStatus, type ImageProbeResult, type NetTestResult, type SettingsPayload } from "@/api.ts";
 import { useBusy } from "@/busy.ts";
 import { ask, errText, notify, toast } from "@/ui.ts";
 
@@ -108,16 +108,42 @@ export function useSettings() {
     }
   }
 
-  /** 生图自检：发一次真实的 /images/generations，返回模型/账号/字节数诊断 */
+  /** 生图自检的进度（秒），0 表示没在跑 */
+  const imageTestSeconds = ref(0);
+
+  /**
+   * 生图自检：起任务 → 每秒轮询 → 出结果。
+   * 生图本身几十秒，同步等会被 CDN/反代按超时切断，所以后端返回 taskId，前端轮询。
+   */
   async function testImage(): Promise<void> {
     await busy.run("image.test", async () => {
       imageTest.value = null;
+      imageTestSeconds.value = 0;
+      const tick = window.setInterval(() => { imageTestSeconds.value += 1; }, 1000);
       try {
-        imageTest.value = await image.test(String(hot.imageModel ?? ""));
-        if (imageTest.value.ok) toast.success("生图自检通过：" + imageTest.value.message);
-        else toast.warn("生图自检未通过：" + imageTest.value.message);
+        const started = await image.test(String(hot.imageModel ?? ""));
+        /* 最多等 3 分钟：生图再慢也不该超过这个数，超了就是真卡住了 */
+        const deadline = Date.now() + 180000;
+        let task = await taskStatus<ImageProbeResult>(started.taskId);
+        while (task.status === "running" && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 1200));
+          task = await taskStatus<ImageProbeResult>(started.taskId);
+        }
+        if (task.status === "running") {
+          toast.warn("生图自检超时（3 分钟），上游可能卡住了，稍后用「运行日志」看看");
+          return;
+        }
+        if (task.status === "error") {
+          toast.error("生图自检失败：" + (task.error ?? "未知错误"));
+          return;
+        }
+        imageTest.value = task.result ?? null;
+        if (imageTest.value?.ok) toast.success("生图自检通过：" + imageTest.value.message);
+        else toast.warn("生图自检未通过：" + (imageTest.value?.message ?? "无结果"));
       } catch (e) {
         toast.error(errText(e));
+      } finally {
+        window.clearInterval(tick);
       }
     });
   }
@@ -137,7 +163,7 @@ export function useSettings() {
   onMounted(load);
 
   return {
-    data, hot, dirty, saving, busy, testResult, imageTest, dirtyCount, egressBad,
+    data, hot, dirty, saving, busy, testResult, imageTest, imageTestSeconds, dirtyCount, egressBad,
     load, touch, reset, save, testProxy, runEgress, testImage, refreshModels
   };
 }

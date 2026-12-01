@@ -136,10 +136,29 @@ export interface ModelInfo {
 export interface ModelListPayload { models: ModelInfo[]; fetchedAt: number; source: string }
 
 export const image = {
-  /** 真的向上游发一次 /images/generations，确认模型 id 与账号权限 */
+  /**
+   * 真的向上游发一次 /images/generations，确认模型 id 与账号权限。
+   * 生图几十秒很正常（尤其套了 CDN），所以这里只**起任务**，结果靠 taskStatus 轮询。
+   */
   test: (model: string, accountId?: number) =>
-    call<ImageProbeResult>("image.test", accountId ? { model, accountId } : { model })
+    call<{ ok: boolean; taskId: string; status: string; model: string; accountId: number | null }>(
+      "image.test",
+      accountId ? { model, accountId } : { model }
+    )
 };
+
+export interface PanelTask<T = any> {
+  id: string;
+  kind: string;
+  status: "running" | "done" | "error";
+  startedAt: number;
+  finishedAt: number | null;
+  result: T | null;
+  error: string | null;
+}
+
+/** 轮询后台任务（生图自检这类几十秒的动作） */
+export const taskStatus = <T = any>(id: string) => callQuery<PanelTask<T>>("task.status", { id });
 
 export const models = {
   list: (accountId?: number) => callQuery<ModelListPayload>("models", accountId ? { accountId } : {}),

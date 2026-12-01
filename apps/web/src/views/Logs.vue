@@ -124,6 +124,16 @@ const scrollX = tableScrollX(columns as any);
 onMounted(load);
 </script>
 
+<style scoped>
+/* 同 Accounts：这里只量宽度/裁溢出，横向滚动交给表格自己 */
+.table-holder {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+</style>
+
 <template>
   <div class="page">
     <n-card size="small">
@@ -150,16 +160,17 @@ onMounted(load);
       <n-spin v-if="loading" style="display: block; margin: 30px auto" />
       <n-empty v-else-if="!rows.length" description="没有匹配的请求（先签个 Key 发一次请求）" style="padding: 30px 0" />
 
-      <n-data-table
-        v-else-if="!isMobile"
-        :columns="columns"
-        :data="rows"
-        :bordered="false"
-        size="small"
-        :row-key="(r: LogRow) => r.id"
-        :max-height="600"
-        :scroll-x="scrollX"
-      />
+      <div v-else-if="!isMobile" class="table-holder">
+  <n-data-table
+          :columns="columns"
+          :data="rows"
+          :bordered="false"
+          size="small"
+          :row-key="(r: LogRow) => r.id"
+          :max-height="600"
+          :scroll-x="scrollX"
+        />
+</div>
 
       <n-space v-else vertical :size="8">
         <n-card v-for="r in rows" :key="r.id" size="small" embedded>

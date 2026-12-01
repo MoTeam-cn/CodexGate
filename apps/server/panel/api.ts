@@ -35,6 +35,7 @@ export interface PanelPre {
 import { VERSION } from "../version.ts";
 import { checkUpdate } from "../update/check.ts";
 import { tokenInfo } from "../pool/credentials.ts";
+import { startTask, getTask } from "./tasks.ts";
 
 /** 支持的接口名（白名单只认这几个，其它一律忽略掉，避免手滑写错） */
 const KNOWN_PROTOCOLS = ["responses", "chat", "images", "models", "usage"];
@@ -82,6 +83,15 @@ export async function handlePanelApi(
         });
         return;
       }
+      /* 轮询后台任务（生图自检等耗时动作） */
+      case "task.status": {
+        const id = String(url.searchParams.get("id") ?? body?.id ?? "");
+        const task = getTask(id);
+        if (!task) { sendError(res, { status: 404, code: "task_not_found", message: "任务不存在或已过期" }); return; }
+        sendJson(res, 200, task);
+        return;
+      }
+
       case "accounts": {
         const list = listAccounts(db).map((a) => ({
           id: a.id, name: a.name, email: a.email, planType: a.planType, accountId: a.accountId,
@@ -209,6 +219,7 @@ export async function handlePanelApi(
       }
 
       /* 生图自检：真的发一次 /images/generations，确认模型 id 与账号权限 */
+      /* 生图自检：真发一次上游生图，几十秒很正常 → 起任务立刻返回 taskId，前端轮询 */
       case "image.test": {
         const model = String(body.model ?? cfg.imageModel).trim() || cfg.imageModel;
         const allow = cfg.imageModels.length ? cfg.imageModels : [cfg.imageModel];
@@ -219,33 +230,31 @@ export async function handlePanelApi(
           });
           return;
         }
-        const id = body.accountId ? Number(body.accountId) : null;
-        let account = id ? getAccount(db, id) : null;
+        const wantId = body.accountId ? Number(body.accountId) : null;
+        /* 账号/凭据先解析好（快），真正的生图放到后台跑 */
+        let account = wantId ? getAccount(db, wantId) : null;
         if (!account) {
-          const pick = ctx.scheduler.pick({ sessionKey: "", kind: "none", exclude: new Set<number>(), keyMode: null, model });
+          const pick = ctx.scheduler.pick({ sessionKey: "", kind: "none", exclude: new Set<number>(), keyMode: null, model, protocol: "images" });
           if (!pick.account) {
             sendError(res, { status: 503, code: "no_available_account", message: "号池没有可用账号，先登录一个再测" });
             return;
           }
-          account = await ctx.credentials.ensure(pick.account.id).catch(() => null);
-        } else {
-          account = (await ctx.credentials.ensure(account.id).catch(() => null)) ?? account;
+          account = pick.account;
         }
-        if (!account) {
-          sendError(res, { status: 503, code: "no_available_account", message: "拿不到可用凭据" });
-          return;
-        }
-        try {
-          const r = await probeImage(cfg, account, model);
-          sendJson(res, 200, r);
-        } catch (e: any) {
-          sendJson(res, 200, {
-            ok: false, model, accountId: account.id, status: 0, latencyMs: 0, bytes: 0, format: null,
-            message: "生图自检请求失败：" + e.message.slice(0, 160)
-          });
-        }
+        const accountId = account.id;
+        const task = startTask("image.test", async () => {
+          const fresh = (await ctx.credentials.ensure(accountId).catch(() => null)) ?? getAccount(db, accountId);
+          if (!fresh) throw new Error("拿不到可用凭据");
+          try {
+            return await probeImage(cfg, fresh, model);
+          } catch (e: any) {
+            return { ok: false, model, accountId, status: 0, latencyMs: 0, bytes: 0, format: null, message: String(e?.message ?? e) };
+          }
+        });
+        sendJson(res, 200, { ok: true, taskId: task.id, status: task.status, model, accountId });
         return;
       }
+
       case "account.probe": {
         const id = Number(body.id);
         const acc = getAccount(db, id);

@@ -15,7 +15,7 @@ import { useI18n } from "@/i18n/index.ts";
 
 /* 设置页只做拼装：常用项在「常用」，技术项折叠进「高级」 */
 const {
-  data, hot, saving, busy, testResult, imageTest, dirtyCount, egressBad,
+  data, hot, saving, busy, testResult, imageTest, imageTestSeconds, dirtyCount, egressBad,
   touch, reset, save, testProxy, runEgress, testImage
 } = useSettings();
 const { t } = useI18n();
@@ -78,6 +78,7 @@ const { t } = useI18n();
               :hot="hot"
               :on-touch="touch"
               :testing-image="busy.is('image.test')"
+              :test-seconds="imageTestSeconds"
               :image-test="imageTest"
               :on-test-image="testImage"
             />
