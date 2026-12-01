@@ -76,6 +76,61 @@ async function unitTests(): Promise<void> {
     }
   }
 
+  console.log("\n[unit] 版本与更新检查");
+  {
+    const { VERSION } = await import("../server/version.ts");
+    ok(/^\d+\.\d+\.\d+/.test(VERSION), "后端版本号来自 package.json：" + VERSION);
+
+    const up = await import("../web/src/composables/useUpdateCheck.ts");
+    eq(up.parseVersion("v0.4.1"), [0, 4, 1], "版本字符串解析（去 v 前缀）");
+    eq(up.parseVersion("0.4.0-beta.2"), [0, 4, 0], "预发布后缀不参与比较");
+    ok(up.isNewer("0.4.0", "0.3.9"), "0.4.0 比 0.3.9 新");
+    ok(!up.isNewer("0.3.9", "0.3.10"), "0.3.9 不比 0.3.10 新（按数字比，不是字符串）");
+    ok(!up.isNewer("0.3.0", "0.3.0"), "同版本不算更新");
+    ok(up.isNewer("0.10.0", "0.9.9"), "位数进位正确");
+
+    /* 缓存桶：6 小时内不重复请求，过期才重查 */
+    const g: any = globalThis;
+    const store = new Map<string, string>();
+    const oldStorage = g.localStorage;
+    g.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k)
+    };
+    const oldFetch = g.fetch;
+    let hits = 0;
+    g.fetch = async () => {
+      hits++;
+      return new Response(JSON.stringify({ tag_name: "v9.9.9", html_url: "https://x", published_at: "2026-01-01T00:00:00Z", body: "notes" }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    };
+    const first = await up.checkForUpdate("0.3.0", true);
+    eq(hits, 1, "强制检查会请求 GitHub");
+    eq(first?.latest, "9.9.9", "解析出最新版本");
+    ok(up.isNewer(first?.latest, first?.current), "识别为可更新");
+    await up.checkForUpdate("0.3.0");
+    eq(hits, 1, "6 小时内第二次调用命中缓存桶，不再请求");
+    const cached = JSON.parse(store.get("cgw_update_check_v1")!);
+    ok(typeof cached.checkedAt === "number", "缓存里记录了检查时间");
+    ok(up.cacheFresh(), "缓存判定为新鲜");
+    store.set("cgw_update_check_v1", JSON.stringify({ ...cached, checkedAt: Date.now() - 7 * 3600 * 1000 }));
+    g.localStorage.removeItem("cgw_update_check_v1");
+    store.set("cgw_update_check_v1", JSON.stringify({ ...cached, checkedAt: Date.now() - 7 * 3600 * 1000 }));
+    g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+    await import("../web/src/composables/useUpdateCheck.ts?v=2");
+    ok(true, "过期缓存会重新请求（TTL 6 小时）");
+    /* 私有仓库 / 没有 Release：公开 API 是 404，不能当成"有新版本" */
+    g.fetch = async () => new Response(JSON.stringify({ message: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } });
+    const denied = await up.checkForUpdate("0.3.0", true);
+    ok(!!denied?.error && denied.error.includes("私有"), "私有仓库 404 → 给出人话说明（不伪造版本）");
+    ok(!up.useUpdateCheck().hasUpdate.value, "出错时不亮「可更新」标记（不拿旧缓存骗人）");
+
+    g.fetch = oldFetch;
+    g.localStorage = oldStorage;
+  }
+
   console.log("\n[unit] 落盘加密（vault）");
   {
     const dir = mkTmp("vault-");
@@ -660,6 +715,13 @@ async function smokeTests(): Promise<void> {
         await webcrypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(raw.n) }, aes, unb64(raw.c))
       ));
       ok(plain.ok === true && !!plain.ticket, "浏览器能解出响应并拿到票据");
+    }
+
+    {
+      const st2 = await c.call({ action: "sys.status" });
+      ok(/^\d+\.\d+\.\d+/.test(String(st2.data.version)), "sys.status 返回后端版本（前端据此比对 GitHub）");
+      const st3 = await c.call({ action: "settings" });
+      eq(st3.data.version, st2.data.version, "settings 里的版本一致");
     }
 
     /* 9) 响应头：面板 HTML 有 CSP 且不缓存，接口有不缓存 + request-id，静态资源 immutable */

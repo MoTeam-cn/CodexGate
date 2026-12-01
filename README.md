@@ -10,6 +10,7 @@
 - **生图**：`gpt-image-2` 白名单转发，面板里可以一键自检
 - **指纹**：rustls 套件顺序 / ALPN / UA / 请求头白名单 / 请求体归一，对齐 codex 0.172.0
 - **面板**：挂在 `/panel`，首次访问自己设口令，请求与响应全程 ECDH+AES-GCM 加密
+- **更新检查**：面板直接问 GitHub Releases 拿最新版本，跟后端版本比；结果在浏览器缓存 6 小时
 - **依赖**：单进程 + SQLite，不需要 Redis，也不需要 Docker
 
 ## 快速开始
@@ -92,6 +93,14 @@ npm --prefix web run dev              # 面板热更新（自动代理 /api）
 - [docs/security.md](docs/security.md) —— 初始化、口令、通道加密、落盘加密与它的边界
 - [docs/implementation.md](docs/implementation.md) —— 代码结构与关键实现
 - [docs/DESIGN.md](docs/DESIGN.md) —— 设计取舍
+
+## 更新检查
+
+后端不查 GitHub（它可能连不上外网），由**浏览器**直接请求 `api.github.com` 拿最新 release，
+和 `sys.status` 返回的版本比对；结果存 localStorage，**6 小时内不重复请求**（未登录时 GitHub 限额 60 次/小时）。
+
+> 仓库是私有的，公开 API 看不到 → 检查会提示"拿不到发布信息"。想让更新检查生效，
+> 把仓库/镜像改成公开，或构建时用 `VITE_UPDATE_REPO=owner/repo` 指向公开镜像。
 
 ## 许可
 

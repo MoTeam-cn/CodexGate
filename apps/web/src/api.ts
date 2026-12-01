@@ -88,6 +88,7 @@ export const oauth = {
 };
 
 export interface SettingsPayload {
+  version?: string;
   hot: Record<string, any>;
   restart: Record<string, any>;
   hotKeys: string[];
@@ -147,6 +148,7 @@ export const models = {
 };
 
 export interface OverviewData {
+  version?: string;
   accounts: { total: number; active: number; exhausted: number; error: number };
   keys: number;
   sticky: number;

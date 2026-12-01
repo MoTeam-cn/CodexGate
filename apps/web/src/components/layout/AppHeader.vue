@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { NButton, NMenu, NSpin, NTag, NTooltip } from "naive-ui";
+import UpdateBadge from "./UpdateBadge.vue";
 import { useNetActivity } from "@/composables/useNetActivity";
 
 /** 顶部栏：sticky 置顶，滚动不会带着跑；右上角带全局加载状态 */
 const props = defineProps<{
+  version: string;
   authed: boolean;
   isMobile: boolean;
   current: string;
@@ -29,7 +31,7 @@ const { pending, active, label } = useNetActivity();
 
       <img src="/logo.svg" alt="CodexGate" class="brand-logo" />
       <strong style="font-size: 15px; letter-spacing: 0.3px">CodexGate</strong>
-      <n-tag v-if="!isMobile" size="small" :bordered="false">v0.3</n-tag>
+      <UpdateBadge v-if="!isMobile" :version="version" />
       <n-tag v-if="isMobile && authed" size="small" type="info" :bordered="false">{{ currentLabel }}</n-tag>
 
       <div style="flex: 1" />

@@ -5,6 +5,7 @@ import { handlePanelApi } from "./api.ts";
 import { beginHandshake, completeHandshake, getSession, markAuthed, openFromSession, sealForSession, identityFingerprint } from "../crypto/handshake.ts";
 import { checkTicket, isInitialized, issueTicket, revokeAllTickets, revokeTicket, setAdminPassword, verifyAdminPassword } from "../store/admin.ts";
 import type { AppContext } from "../context.ts";
+import { VERSION } from "../version.ts";
 
 /**
  * 面板安全通道：
@@ -84,7 +85,9 @@ export function createSecureApi(ctx: AppContext): SecureHandle {
           initialized: isInitialized(db),
           authed: session.authed,
           fingerprint: identityFingerprint(dataDir),
-          ticketValid: !!ticket && checkTicket(db, ticket)
+          ticketValid: !!ticket && checkTicket(db, ticket),
+          /* 前端拿这个去和 GitHub 最新 release 比，后端不替它查 */
+          version: VERSION
         });
         return;
 

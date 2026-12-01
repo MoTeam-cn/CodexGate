@@ -10,6 +10,7 @@ import UiBridge from "@/components/UiBridge.vue";
 import Login from "@/views/Login.vue";
 import Setup from "@/views/Setup.vue";
 import { authApi, call, dropChannel, ensureChannel, setTicket } from "@/api";
+import { checkForUpdate } from "@/composables/useUpdateCheck.ts";
 import { useHashRoute } from "@/composables/useHashRoute.ts";
 import { netPulse } from "@/composables/useNetActivity.ts";
 import { useIsMobile } from "@/useMedia";
@@ -39,6 +40,8 @@ const stage = ref<Stage>("checking");
 const fatal = ref("");
 /** 403：有身份但被拒（票据吊销等），单独一屏，不静默重试 */
 const forbidden = ref("");
+/** 后端版本（顶栏显示 + 更新检查的对比基准） */
+const version = ref("0.0.0");
 
 const isMobile = useIsMobile();
 const { current, go: routeGo } = useHashRoute(VIEWS.map((v) => v.key), "overview");
@@ -59,6 +62,11 @@ async function boot(): Promise<void> {
   try {
     await ensureChannel();
     const st = await authApi.status();
+    if (st?.version) {
+      version.value = String(st.version);
+      /* 更新检查：结果缓存 6 小时，这里不 await，别拖慢首屏 */
+      void checkForUpdate(version.value);
+    }
     if (!st.initialized) {
       stage.value = "setup";
       return;
@@ -121,6 +129,7 @@ window.addEventListener("cgw:forbidden", (e: Event) => {
 
           <div class="app-shell">
             <AppHeader
+              :version="version"
               :authed="stage === 'ready'"
               :is-mobile="isMobile"
               :current="current"

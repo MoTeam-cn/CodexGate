@@ -32,6 +32,8 @@ export interface PanelPre {
   url: string;
 }
 
+import { VERSION } from "../version.ts";
+
 export async function handlePanelApi(
   ctx: AppContext,
   req: IncomingMessage,
@@ -53,6 +55,7 @@ export async function handlePanelApi(
       case "overview": {
         const accounts = listAccounts(db);
         sendJson(res, 200, {
+          version: VERSION,
           accounts: {
             total: accounts.length,
             active: accounts.filter((a) => a.status === "active").length,
@@ -275,6 +278,7 @@ export async function handlePanelApi(
         const stored = allSettings(db);
         const overridden = Object.keys(stored).filter((k) => k.startsWith("hot.")).map((k) => k.slice(4));
         sendJson(res, 200, {
+          version: VERSION,
           hot: {
             upstreamProxy: cfg.upstreamProxy, upstreamBase: cfg.upstreamBase,
             guardMode: cfg.guardMode, injectMissing: cfg.injectMissing, headerMode: cfg.headerMode,

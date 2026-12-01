@@ -1,0 +1,47 @@
+<script setup lang="ts">
+import { NButton, NSpace, NTag } from "naive-ui";
+import { computed } from "vue";
+import { REPO, useUpdateCheck } from "@/composables/useUpdateCheck.ts";
+
+/**
+ * 关于：版本、更新检查、仓库地址。
+ * 检查本身由浏览器直接问 GitHub，结果在 localStorage 缓存 6 小时。
+ */
+const props = defineProps<{ version: string }>();
+
+const { info, checking, hasUpdate, lastCheckedText, checkForUpdate } = useUpdateCheck();
+
+const cacheHint = computed(() => {
+  const v = info.value;
+  if (!v) return "还没检查过（首次打开面板会自动查一次）";
+  if (v.error) return "上次检查失败：" + v.error;
+  return "上次检查 " + lastCheckedText.value + " · 6 小时内不再自动请求 GitHub";
+});
+</script>
+
+<template>
+  <n-space vertical :size="10">
+    <div class="row">
+      <span class="field-label" style="margin: 0">当前版本</span>
+      <n-tag size="small" :bordered="false" class="mono">v{{ props.version }}</n-tag>
+      <n-tag v-if="hasUpdate" size="small" :bordered="false" type="warning">有新版本 v{{ info?.latest }}</n-tag>
+    </div>
+
+    <div class="row">
+      <n-button size="small" :loading="checking" @click="checkForUpdate(props.version, true)">检查更新</n-button>
+      <n-button size="small" quaternary tag="a" :href="'https://github.com/' + REPO" target="_blank" rel="noreferrer">
+        GitHub 仓库
+      </n-button>
+      <n-button size="small" quaternary tag="a" :href="info?.url ?? 'https://github.com/' + REPO + '/releases'" target="_blank" rel="noreferrer">
+        Releases
+      </n-button>
+    </div>
+
+    <div class="dim" style="font-size: 11px">{{ cacheHint }}</div>
+
+    <div v-if="hasUpdate" class="dim" style="font-size: 12px">
+      最新版本 v{{ info?.latest }}：拉新镜像（<code>docker pull ghcr.io/moteam-cn/codexgate:latest</code>）或
+      <code>git pull</code> 后重新 <code>npm --prefix web run build</code>。
+    </div>
+  </n-space>
+</template>
