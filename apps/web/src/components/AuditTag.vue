@@ -4,7 +4,7 @@ import { computed } from "vue";
 
 const props = defineProps<{ verdict: string; engineOk?: number | null }>();
 
-import { AUDIT } from "../labels";
+import { AUDIT } from "@/labels";
 
 const type = computed(() => (AUDIT[props.verdict]?.type ?? "default"));
 const label = computed(() => (AUDIT[props.verdict]?.text ?? "未知"));

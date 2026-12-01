@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NSkeleton, NSpace, NTag } from "naive-ui";
-import AdvancedSection from "../components/settings/AdvancedSection.vue";
-import ModelSection from "../components/settings/ModelSection.vue";
-import NetworkSection from "../components/settings/NetworkSection.vue";
-import RestartSection from "../components/settings/RestartSection.vue";
-import SecuritySection from "../components/settings/SecuritySection.vue";
-import { useSettings } from "../composables/useSettings";
-import { copyText } from "../ui";
+import AdvancedSection from "@/components/settings/AdvancedSection.vue";
+import ModelSection from "@/components/settings/ModelSection.vue";
+import NetworkSection from "@/components/settings/NetworkSection.vue";
+import RestartSection from "@/components/settings/RestartSection.vue";
+import SecuritySection from "@/components/settings/SecuritySection.vue";
+import { useSettings } from "@/composables/useSettings";
+import { copyText } from "@/ui";
 
 /* 设置页只做拼装：常用项在「常用」，技术项折叠进「高级」 */
 const {

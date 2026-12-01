@@ -143,8 +143,8 @@ async function unitTests(): Promise<void> {
     const sealed = sealForSession(session, { hello: "世界" });
     const buf = Buffer.from(sealed.c, "base64");
     const dec = crypto.createDecipheriv("aes-256-gcm", clientKey, Buffer.from(sealed.n, "base64"));
-    dec.setAuthTag(buf.subarray(0, 16));
-    const plain = Buffer.concat([dec.update(buf.subarray(16)), dec.final()]).toString("utf8");
+    dec.setAuthTag(buf.subarray(buf.length - 16)); // 密文 || tag（WebCrypto 布局）
+    const plain = Buffer.concat([dec.update(buf.subarray(0, buf.length - 16)), dec.final()]).toString("utf8");
     eq(JSON.parse(plain).hello, "世界", "服务端密文客户端能解（响应也是密文）");
 
     const back = { n: sealed.n, c: sealed.c };
@@ -618,6 +618,49 @@ async function smokeTests(): Promise<void> {
     oldTicket.ticket = setup.data.ticket;
     const dead = await oldTicket.call({ action: "sys.status" });
     ok(dead.data.authed !== true, "改口令后旧票据失效");
+
+    /* 8) 浏览器同款 WebCrypto 走一遍：信封布局必须是「密文 || tag」，
+       否则浏览器 AES-GCM 解不开（tag 放前面就会 bad_cipher） */
+    {
+      const { webcrypto } = await import("node:crypto");
+      const enc = new TextEncoder();
+      const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
+      const unb64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"));
+
+      const info = (await (await fetch(base + "/api/handshake")).json()) as any;
+      const pair = (await webcrypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+      const clientPub = new Uint8Array(await webcrypto.subtle.exportKey("raw", pair.publicKey));
+      await fetch(base + "/api/handshake", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sid: info.sid, clientPub: b64(clientPub) })
+      });
+      const peer = await webcrypto.subtle.importKey("raw", unb64(info.ephemeralPub), { name: "ECDH", namedCurve: "P-256" }, false, []);
+      const shared = await webcrypto.subtle.deriveBits({ name: "ECDH", public: peer }, pair.privateKey, 256);
+      const hk = await webcrypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveBits"]);
+      const okm = await webcrypto.subtle.deriveBits(
+        { name: "HKDF", hash: "SHA-256", salt: enc.encode(info.sid), info: enc.encode("codexgate-panel-v1") },
+        hk, 256
+      );
+      const aes = await webcrypto.subtle.importKey("raw", okm, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+
+      const iv = webcrypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)));
+      const ct = new Uint8Array(await webcrypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        aes,
+        enc.encode(JSON.stringify({ action: "auth.login", body: { password: "brand-new-pass" } }))
+      ));
+      const res = await fetch(base + "/api", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sid: info.sid, n: b64(iv), c: b64(ct) })
+      });
+      const raw = (await res.json()) as any;
+      eq(res.status, 200, "浏览器 WebCrypto 加密的请求被服务端接受（不再 bad_cipher）");
+      ok(!!raw.n && !!raw.c, "响应也是密文信封");
+      const plain = JSON.parse(new TextDecoder().decode(
+        await webcrypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(raw.n) }, aes, unb64(raw.c))
+      ));
+      ok(plain.ok === true && !!plain.ticket, "浏览器能解出响应并拿到票据");
+    }
 
     await app.close();
     await mock.close();

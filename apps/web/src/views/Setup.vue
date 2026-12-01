@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NTag } from "naive-ui";
 import { computed, ref } from "vue";
-import { authApi, getFingerprint, setTicket } from "../api";
-import { errText, toast } from "../ui";
+import { authApi, getFingerprint, setTicket } from "@/api";
+import { errText, toast } from "@/ui";
 
 /**
  * 第一次访问：初始化系统。

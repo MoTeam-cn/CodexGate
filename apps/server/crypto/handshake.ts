@@ -140,15 +140,18 @@ export function sealForSession(session: Session, payload: unknown): { n: string;
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", session.key, iv);
   const ct = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(payload), "utf8")), cipher.final()]);
-  return { n: iv.toString("base64"), c: Buffer.concat([cipher.getAuthTag(), ct]).toString("base64") };
+  /* 布局必须是「密文 || tag」：WebCrypto 的 AES-GCM 就是把 tag 追加在末尾，
+     浏览器才能直接用 subtle.decrypt 解开（tag 放前面的话浏览器必然解密失败） */
+  return { n: iv.toString("base64"), c: Buffer.concat([ct, cipher.getAuthTag()]).toString("base64") };
 }
 
 export function openFromSession(session: Session, env: { n: string; c: string }): any {
   if (!session.key) throw new Error("会话还没完成握手");
   const raw = Buffer.from(env.c, "base64");
+  if (raw.length < 17) throw new Error("信封太短");
   const decipher = crypto.createDecipheriv("aes-256-gcm", session.key, Buffer.from(env.n, "base64"));
-  decipher.setAuthTag(raw.subarray(0, 16));
-  const payload = Buffer.concat([decipher.update(raw.subarray(16)), decipher.final()]).toString("utf8");
+  decipher.setAuthTag(raw.subarray(raw.length - 16));
+  const payload = Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()]).toString("utf8");
   return JSON.parse(payload);
 }
 

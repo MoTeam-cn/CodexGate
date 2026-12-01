@@ -4,11 +4,11 @@ import {
   NAlert, NButton, NCard, NCheckbox, NDataTable, NEmpty, NForm, NFormItem, NInput, NModal,
   NSelect, NSpace, NSpin, NTag, type DataTableColumns, type FormInst
 } from "naive-ui";
-import { useBusy } from "../busy";
-import { call, fmtTime, models as modelsApi, type KeyRow, type ModelInfo } from "../api";
-import { oneLine, tip, tipPanel } from "../components/ui/tooltip.ts";
-import { useIsMobile } from "../useMedia";
-import { ask, copyText, errText, toast } from "../ui";
+import { useBusy } from "@/busy";
+import { call, fmtTime, models as modelsApi, type KeyRow, type ModelInfo } from "@/api";
+import { oneLine, tip, tipPanel } from "@/components/ui/tooltip.ts";
+import { useIsMobile } from "@/useMedia";
+import { ask, copyText, errText, toast } from "@/ui";
 
 const isMobile = useIsMobile();
 const rows = ref<KeyRow[]>([]);

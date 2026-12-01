@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { NButton, NCard, NEmpty, NSpace, NSpin, NTag, NTooltip } from "naive-ui";
-import TipCard from "../ui/TipCard.vue";
-import type { AccountRow, ProbeRow } from "../../api";
-import { AUTH_MODE, STATUS, creditsText, fmtShort, planText, resetText, tzName } from "../../labels";
+import TipCard from "@/components/ui/TipCard.vue";
+import type { AccountRow, ProbeRow } from "@/api";
+import { AUTH_MODE, STATUS, creditsText, fmtShort, planText, resetText, tzName } from "@/labels";
 
 /** 手机端号池卡片：一行标签概览，细节进 tooltip，避免卡片又高又挤 */
 const props = defineProps<{

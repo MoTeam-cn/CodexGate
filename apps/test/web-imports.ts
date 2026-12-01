@@ -46,7 +46,8 @@ function importsOf(src: string): Map<string, string> {
   const map = new Map<string, string>();
   for (const m of src.matchAll(/import\s+(?:type\s+)?\{([^}]+)\}\s*from\s*"([^"]+)"/g)) {
     const from = m[2];
-    if (!from.startsWith(".")) continue;
+    /* 只关心本地模块：@/xxx 或相对路径 */
+    if (!from.startsWith(".") && !from.startsWith("@/")) continue;
     for (const part of m[1].split(",")) {
       const t = part.trim();
       if (!t) continue;

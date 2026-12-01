@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NButton, NMenu, NSpin, NTag, NTooltip } from "naive-ui";
-import { useNetActivity } from "../../composables/useNetActivity";
+import { useNetActivity } from "@/composables/useNetActivity";
 
 /** 顶部栏：sticky 置顶，滚动不会带着跑；右上角带全局加载状态 */
 const props = defineProps<{

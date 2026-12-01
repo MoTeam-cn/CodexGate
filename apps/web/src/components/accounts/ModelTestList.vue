@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { NButton, NEmpty, NInput, NTag, NTooltip } from "naive-ui";
 import { computed } from "vue";
-import { compactTokens, tokenText } from "../../labels";
-import type { ModelInfo, ProbeRow } from "../../api";
+import { compactTokens, tokenText } from "@/labels";
+import type { ModelInfo, ProbeRow } from "@/api";
 
 /**
  * 模型清单：每行只有一行高。

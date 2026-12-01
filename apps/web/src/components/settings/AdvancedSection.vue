@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NAlert, NGi, NGrid, NInput, NInputNumber, NSelect, NSwitch } from "naive-ui";
-import { optionsOf } from "../../labels";
-import { SELECT_OPTIONS } from "../../composables/useSettings";
+import { optionsOf } from "@/labels";
+import { SELECT_OPTIONS } from "@/composables/useSettings";
 
 /**
  * 高级设置：给"我们这种人"准备的，普通用户根本不用碰。

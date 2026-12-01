@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { NAlert, NButton, NInput, NSpace, NTag } from "naive-ui";
 import { ref } from "vue";
-import { authApi, getFingerprint, setTicket } from "../../api";
-import { errText, toast } from "../../ui";
+import { authApi, getFingerprint, setTicket } from "@/api";
+import { errText, toast } from "@/ui";
 
 /**
  * 安全：改口令 / 退出登录 / 看服务器身份指纹。

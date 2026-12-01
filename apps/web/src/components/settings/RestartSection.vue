@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NGi, NGrid } from "naive-ui";
-import { RESTART_LABEL } from "../../labels";
+import { RESTART_LABEL } from "@/labels";
 
 /** 需要重启才生效的配置：只读展示 + 值，改它请直接编辑 config.yaml */
 defineProps<{ restart: Record<string, any>; configPath: string }>();

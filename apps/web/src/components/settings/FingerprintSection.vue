@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NGi, NGrid, NInputNumber, NSelect, NSwitch } from "naive-ui";
-import { optionsOf } from "../../labels";
-import { SELECT_OPTIONS } from "../../composables/useSettings";
+import { optionsOf } from "@/labels";
+import { SELECT_OPTIONS } from "@/composables/useSettings";
 
 /** 请求规范与指纹：身份守卫、头集合、体归一、指纹收敛、换号策略 */
 const props = defineProps<{ hot: Record<string, any>; onTouch: (k: string) => void }>();

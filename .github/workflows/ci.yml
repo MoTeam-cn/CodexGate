@@ -22,7 +22,7 @@ jobs:
           npm --prefix web install --no-audit --no-fund
           npm --prefix web run build
       - name: 测试（静态 + 单元 + 端到端）
-        run: node test/run-all.ts
+        run: node --import ./test/register-alias.mjs test/run-all.ts
       - name: 启动冒烟
         run: |
           IP_CHECK=off PORT=8899 ADMIN_TOKEN=ci DATA_DIR=./.ci-data node server/index.ts > server.log 2>&1 &

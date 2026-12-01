@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { NProgress } from "naive-ui";
-import { durationText, relativeText } from "../../labels";
-import type { AccountUsage } from "../../api";
+import { durationText, relativeText } from "@/labels";
+import type { AccountUsage } from "@/api";
 
 /** 一条额度窗口：百分比 + 窗口时长 + 剩余重置时间（表格/卡片/详情共用） */
 const props = defineProps<{

@@ -1,7 +1,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
-import { call, image, net, type ImageProbeResult, type NetTestResult, type SettingsPayload } from "../api.ts";
-import { useBusy } from "../busy.ts";
-import { ask, errText, notify, toast } from "../ui.ts";
+import { call, image, net, type ImageProbeResult, type NetTestResult, type SettingsPayload } from "@/api.ts";
+import { useBusy } from "@/busy.ts";
+import { ask, errText, notify, toast } from "@/ui.ts";
 
 /** 设置页状态：热生效字段、脏值追踪、保存、连通性自检 */
 export function useSettings() {

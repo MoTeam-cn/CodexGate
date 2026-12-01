@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, NTag } from "naive-ui";
 import { computed, ref } from "vue";
-import type { AccountRow } from "../api";
-import AccountDetailModal from "../components/accounts/AccountDetailModal.vue";
-import AccountMobileList from "../components/accounts/AccountMobileList.vue";
-import AddAccountModal from "../components/accounts/AddAccountModal.vue";
-import ProbeModal from "../components/accounts/ProbeModal.vue";
-import { accountColumns } from "../columns/accounts";
-import { useAccounts } from "../composables/useAccounts";
-import { useElementWidth } from "../composables/useElementWidth";
-import { useIsMobile } from "../useMedia";
+import type { AccountRow } from "@/api";
+import AccountDetailModal from "@/components/accounts/AccountDetailModal.vue";
+import AccountMobileList from "@/components/accounts/AccountMobileList.vue";
+import AddAccountModal from "@/components/accounts/AddAccountModal.vue";
+import ProbeModal from "@/components/accounts/ProbeModal.vue";
+import { accountColumns } from "@/columns/accounts";
+import { useAccounts } from "@/composables/useAccounts";
+import { useElementWidth } from "@/composables/useElementWidth";
+import { useIsMobile } from "@/useMedia";
 
 /* 逻辑全在 composable / columns / 子组件里，这里只做拼装 */
 const isMobile = useIsMobile();

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { h, onMounted, ref } from "vue";
 import { NAlert, NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, type DataTableColumns } from "naive-ui";
-import { call, fmtTime } from "../api";
-import { BINDING_KIND } from "../labels";
-import { useIsMobile } from "../useMedia";
-import { errText, toast } from "../ui";
+import { call, fmtTime } from "@/api";
+import { BINDING_KIND } from "@/labels";
+import { useIsMobile } from "@/useMedia";
+import { errText, toast } from "@/ui";
 
 interface BindingRow { sessionKey: string; kind: string; accountId: number; createdAt: number; expiresAt: number; reason: string }
 

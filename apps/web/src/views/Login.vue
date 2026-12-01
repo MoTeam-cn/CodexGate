@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace } from "naive-ui";
 import { onMounted, ref } from "vue";
-import { authApi, forgetPin, getFingerprint, getTicket, setTicket } from "../api";
-import { errText, toast } from "../ui";
+import { authApi, forgetPin, getFingerprint, getTicket, setTicket } from "@/api";
+import { errText, toast } from "@/ui";
 
 /**
  * 登录：优先用持久票据自动进入（服务重启后也不用重输），票据失效才要口令。

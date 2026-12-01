@@ -1,7 +1,7 @@
 import { computed, onMounted, ref } from "vue";
-import { call, type AccountRow, type ProbeRow } from "../api.ts";
-import { useBusy } from "../busy.ts";
-import { ask, errText, toast } from "../ui.ts";
+import { call, type AccountRow, type ProbeRow } from "@/api.ts";
+import { useBusy } from "@/busy.ts";
+import { ask, errText, toast } from "@/ui.ts";
 
 /**
  * 号池数据与行内操作：列表、探活结果、刷新额度、恢复/删除。

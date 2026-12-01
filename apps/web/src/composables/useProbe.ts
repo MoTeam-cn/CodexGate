@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
-import { models as modelsApi, type AccountRow, type ModelInfo, type ProbeRow } from "../api.ts";
-import { useBusy } from "../busy.ts";
-import { errText, toast } from "../ui.ts";
+import { models as modelsApi, type AccountRow, type ModelInfo, type ProbeRow } from "@/api.ts";
+import { useBusy } from "@/busy.ts";
+import { errText, toast } from "@/ui.ts";
 
 /**
  * "模型与探活"弹窗的状态机：模型列表来自该账号实时拉取，

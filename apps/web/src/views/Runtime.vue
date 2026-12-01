@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { h, onMounted, onUnmounted, ref } from "vue";
 import { NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, NSwitch, NTag, type DataTableColumns } from "naive-ui";
-import { call, fmtTime } from "../api";
-import { LEVEL } from "../labels";
-import { useIsMobile } from "../useMedia";
-import { errText, toast } from "../ui";
+import { call, fmtTime } from "@/api";
+import { LEVEL } from "@/labels";
+import { useIsMobile } from "@/useMedia";
+import { errText, toast } from "@/ui";
 
 interface RuntimeRow { ts: number; level: string; msg: string }
 

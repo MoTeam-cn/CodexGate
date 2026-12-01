@@ -1,5 +1,5 @@
-import { netBegin, netEnd } from "./composables/useNetActivity.ts";
-import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "./crypto/channel.ts";
+import { netBegin, netEnd } from "@/composables/useNetActivity.ts";
+import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "@/crypto/channel.ts";
 
 /**
  * 面板 API 客户端。

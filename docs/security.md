@@ -49,6 +49,9 @@ node server/cli.ts reset-all --yes  # 彻底重来：清数据库 + 主密钥 + 
 - **身份指纹钉在 localStorage**（类似 ssh known_hosts）：指纹变了浏览器直接拒绝连接
 - 请求头里没有任何令牌；`action / query / body / ticket` 全在密文里
 - 身份密钥落盘 `data/identity.json`（0600），签名用 `ieee-p1363` 格式（WebCrypto 只认这个）
+- 信封布局固定为 **「密文 || 16 字节 tag」**（WebCrypto 的 AES-GCM 原生布局）。早期把 tag 放在前面，
+  浏览器解密必然报 `bad_cipher` —— 现在有 WebCrypto 端到端回归测试盯着这条
+- 前端源码统一用 `@/xxx` 指向 `web/src`（vite alias + tsconfig paths + 测试用的 Node loader hook）
 
 ### 诚实说明局限
 

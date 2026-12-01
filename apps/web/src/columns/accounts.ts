@@ -1,8 +1,8 @@
 import { h } from "vue";
 import { NButton, NDropdown, NProgress, NSpace, NTag, type DataTableColumns } from "naive-ui";
-import { oneLine, tip, tipPanel } from "../components/ui/tooltip.ts";
-import type { AccountRow, ProbeRow } from "../api.ts";
-import { AUTH_MODE, STATUS, creditsText, durationText, fmtShort, planText, resetText, tzName } from "../labels.ts";
+import { oneLine, tip, tipPanel } from "@/components/ui/tooltip.ts";
+import type { AccountRow, ProbeRow } from "@/api.ts";
+import { AUTH_MODE, STATUS, creditsText, durationText, fmtShort, planText, resetText, tzName } from "@/labels.ts";
 
 /**
  * 号池表格列：每格只占一行（长内容进 tooltip），

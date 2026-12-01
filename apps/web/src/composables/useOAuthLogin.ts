@@ -1,6 +1,6 @@
 import { computed, onUnmounted, ref } from "vue";
-import { call, oauth, type OAuthResult } from "../api.ts";
-import { copyText, errText, notify, toast } from "../ui.ts";
+import { call, oauth, type OAuthResult } from "@/api.ts";
+import { copyText, errText, notify, toast } from "@/ui.ts";
 
 /**
  * OAuth 登录：服务器部署走"手动粘贴"，本机运行走"自动回调"。

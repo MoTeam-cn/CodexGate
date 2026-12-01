@@ -4,13 +4,13 @@ import {
   NAlert, NButton, NCard, NDataTable, NEmpty, NGi, NGrid, NInput, NSelect, NSpace, NSpin,
   NTag, type DataTableColumns
 } from "naive-ui";
-import { oneLine, tip, tipPanel } from "../components/ui/tooltip.ts";
-import { AUDIT } from "../labels";
-import AuditTag from "../components/AuditTag.vue";
-import { callQuery, fmtTime, type LogRow } from "../api";
-import { OUTCOME, PROTOCOL } from "../labels";
-import { useIsMobile } from "../useMedia";
-import { errText, toast } from "../ui";
+import { oneLine, tip, tipPanel } from "@/components/ui/tooltip.ts";
+import { AUDIT } from "@/labels";
+import AuditTag from "@/components/AuditTag.vue";
+import { callQuery, fmtTime, type LogRow } from "@/api";
+import { OUTCOME, PROTOCOL } from "@/labels";
+import { useIsMobile } from "@/useMedia";
+import { errText, toast } from "@/ui";
 
 const isMobile = useIsMobile();
 const rows = ref<LogRow[]>([]);

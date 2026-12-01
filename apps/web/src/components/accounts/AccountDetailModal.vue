@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { NAlert, NButton, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NModal, NSpace, NTag, NTooltip } from "naive-ui";
 import { computed } from "vue";
-import { fmtTime, type AccountRow } from "../../api";
-import { AUTH_MODE, STATUS, creditsText, durationText, fmtShort, planText, resetText, tzName } from "../../labels";
-import { useIsMobile } from "../../useMedia";
-import TipCard from "../ui/TipCard.vue";
+import { fmtTime, type AccountRow } from "@/api";
+import { AUTH_MODE, STATUS, creditsText, durationText, fmtShort, planText, resetText, tzName } from "@/labels";
+import { useIsMobile } from "@/useMedia";
+import TipCard from "@/components/ui/TipCard.vue";
 
 /** 账号详情：额度窗口、调用开关、消费控制、重置券、模型可用性、原始响应 */
 const props = defineProps<{

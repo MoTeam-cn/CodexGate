@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NAlert, NButton, NInput, NInputNumber, NSpace, NSwitch, NTag } from "naive-ui";
-import type { NetTestResult } from "../../api";
+import type { NetTestResult } from "@/api";
 
 /**
  * 常用 · 网络与出口。

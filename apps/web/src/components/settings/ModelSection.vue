@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { NAlert, NButton, NGi, NGrid, NInput, NInputNumber, NSelect, NSpace, NTag } from "naive-ui";
 import { computed } from "vue";
-import { optionsOf } from "../../labels";
-import { SELECT_OPTIONS } from "../../composables/useSettings";
+import { optionsOf } from "@/labels";
+import { SELECT_OPTIONS } from "@/composables/useSettings";
 
 /**
  * 常用 · 模型与实锤。

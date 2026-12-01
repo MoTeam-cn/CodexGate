@@ -55,17 +55,19 @@ export class PanelClient {
     const cipher = crypto.createCipheriv("aes-256-gcm", this.key, iv);
     const body = { ...payload, ticket: this.ticket || undefined };
     const ct = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(body), "utf8")), cipher.final()]);
+    /* 与浏览器 WebCrypto 相同布局：密文 || tag */
+    const c = Buffer.concat([ct, cipher.getAuthTag()]);
     const res = await fetch(this.base + "/api", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sid: this.sid, n: iv.toString("base64"), c: Buffer.concat([cipher.getAuthTag(), ct]).toString("base64") })
+      body: JSON.stringify({ sid: this.sid, n: iv.toString("base64"), c: c.toString("base64") })
     });
     const raw = (await res.json()) as any;
     if (raw?.error && !raw.n) return { status: res.status, data: raw };
     const buf = Buffer.from(raw.c, "base64");
     const decipher = crypto.createDecipheriv("aes-256-gcm", this.key, Buffer.from(raw.n, "base64"));
-    decipher.setAuthTag(buf.subarray(0, 16));
-    const plain = Buffer.concat([decipher.update(buf.subarray(16)), decipher.final()]).toString("utf8");
+    decipher.setAuthTag(buf.subarray(buf.length - 16));
+    const plain = Buffer.concat([decipher.update(buf.subarray(0, buf.length - 16)), decipher.final()]).toString("utf8");
     const data = JSON.parse(plain);
     if (data?.ticket) this.ticket = data.ticket;
     return { status: res.status, data };

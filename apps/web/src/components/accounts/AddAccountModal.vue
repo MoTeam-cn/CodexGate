@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { NAlert, NButton, NInput, NModal, NRadioButton, NRadioGroup, NSpace, NStep, NSteps, NTabPane, NTabs, NTag } from "naive-ui";
 import { ref } from "vue";
-import { useOAuthLogin } from "../../composables/useOAuthLogin";
-import { copyText } from "../../ui";
-import { useBusy } from "../../busy";
+import { useOAuthLogin } from "@/composables/useOAuthLogin";
+import { copyText } from "@/ui";
+import { useBusy } from "@/busy";
 
 /**
  * 添加账号弹窗（不占页面版面）。

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { NAlert, NButton, NDescriptions, NDescriptionsItem, NModal, NSelect, NSpace, NTag } from "naive-ui";
 import { computed } from "vue";
-import { fmtTime, type AccountRow, type ProbeRow } from "../../api";
-import ModelTestList from "./ModelTestList.vue";
-import { useProbe } from "../../composables/useProbe";
-import { useIsMobile } from "../../useMedia";
+import { fmtTime, type AccountRow, type ProbeRow } from "@/api";
+import ModelTestList from "@/components/accounts/ModelTestList.vue";
+import { useProbe } from "@/composables/useProbe";
+import { useIsMobile } from "@/useMedia";
 
 /**
  * 模型与探活弹窗。

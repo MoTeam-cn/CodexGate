@@ -4,24 +4,24 @@ import {
   NButton, NCard, NConfigProvider, NDialogProvider, NDrawer, NDrawerContent,
   NMenu, NMessageProvider, NNotificationProvider, NSpin, darkTheme, dateZhCN, zhCN
 } from "naive-ui";
-import AppHeader from "./components/layout/AppHeader.vue";
-import ProgressTop from "./components/layout/ProgressTop.vue";
-import UiBridge from "./components/UiBridge.vue";
-import Login from "./views/Login.vue";
-import Setup from "./views/Setup.vue";
-import { authApi, call, dropChannel, ensureChannel, setTicket } from "./api";
-import { useHashRoute } from "./composables/useHashRoute.ts";
-import { netPulse } from "./composables/useNetActivity.ts";
-import { useIsMobile } from "./useMedia";
-import { errText, toast } from "./ui";
+import AppHeader from "@/components/layout/AppHeader.vue";
+import ProgressTop from "@/components/layout/ProgressTop.vue";
+import UiBridge from "@/components/UiBridge.vue";
+import Login from "@/views/Login.vue";
+import Setup from "@/views/Setup.vue";
+import { authApi, call, dropChannel, ensureChannel, setTicket } from "@/api";
+import { useHashRoute } from "@/composables/useHashRoute.ts";
+import { netPulse } from "@/composables/useNetActivity.ts";
+import { useIsMobile } from "@/useMedia";
+import { errText, toast } from "@/ui";
 
-const Overview = defineAsyncComponent(() => import("./views/Overview.vue"));
-const Accounts = defineAsyncComponent(() => import("./views/Accounts.vue"));
-const Keys = defineAsyncComponent(() => import("./views/Keys.vue"));
-const Logs = defineAsyncComponent(() => import("./views/Logs.vue"));
-const Sticky = defineAsyncComponent(() => import("./views/Sticky.vue"));
-const Runtime = defineAsyncComponent(() => import("./views/Runtime.vue"));
-const Settings = defineAsyncComponent(() => import("./views/Settings.vue"));
+const Overview = defineAsyncComponent(() => import("@/views/Overview.vue"));
+const Accounts = defineAsyncComponent(() => import("@/views/Accounts.vue"));
+const Keys = defineAsyncComponent(() => import("@/views/Keys.vue"));
+const Logs = defineAsyncComponent(() => import("@/views/Logs.vue"));
+const Sticky = defineAsyncComponent(() => import("@/views/Sticky.vue"));
+const Runtime = defineAsyncComponent(() => import("@/views/Runtime.vue"));
+const Settings = defineAsyncComponent(() => import("@/views/Settings.vue"));
 
 const VIEWS: Array<{ key: string; label: string; comp: any }> = [
   { key: "overview", label: "概览", comp: Overview },

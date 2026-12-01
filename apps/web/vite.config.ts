@@ -1,3 +1,4 @@
+import path from "node:path";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
@@ -5,6 +6,10 @@ import vue from "@vitejs/plugin-vue";
 export default defineConfig({
   base: "/",
   plugins: [vue()],
+  resolve: {
+    /* 统一用 @/xxx 指向 src，别在文件里写 ../../ 这种相对路径 */
+    alias: { "@": path.resolve(import.meta.dirname, "src") }
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

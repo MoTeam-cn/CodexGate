@@ -3,13 +3,13 @@ import { computed, onMounted, ref } from "vue";
 import {
   NAlert, NButton, NCard, NGi, NGrid, NSkeleton, NSpace, NStatistic, NTag, NTooltip
 } from "naive-ui";
-import { useBusy } from "../busy";
-import { call, fmtTime, type OverviewData } from "../api";
-import { AUDIT } from "../labels";
-import { useIsMobile } from "../useMedia";
-import { errText, toast } from "../ui";
-import { formatObj } from "../util";
-import TipCard from "../components/ui/TipCard.vue";
+import { useBusy } from "@/busy";
+import { call, fmtTime, type OverviewData } from "@/api";
+import { AUDIT } from "@/labels";
+import { useIsMobile } from "@/useMedia";
+import { errText, toast } from "@/ui";
+import { formatObj } from "@/util";
+import TipCard from "@/components/ui/TipCard.vue";
 
 const isMobile = useIsMobile();
 const data = ref<OverviewData | null>(null);
