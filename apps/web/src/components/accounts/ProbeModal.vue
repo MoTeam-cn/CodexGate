@@ -46,11 +46,7 @@ defineExpose({ openForAccount });
     @update:show="(v: boolean) => { if (!v) close(); }"
   >
     <n-space vertical :size="12">
-      <n-alert type="info" :bordered="false">
-        模型来自这个账号实时拉取的 <code>/models</code>（不同套餐可见模型不同），网关没有tSrc("默认模型")；
-        探活请求强制 <code>stream: true</code>，并核对上游自报模型是否与请求一致。
-        生图模型（如 <code>gpt-image-1</code>）不在这个列表里，它在「设置 → 生图模型」里单独配置。
-      </n-alert>
+      <n-alert type="info" :bordered="false">{{ tSrc("模型来自这个账号实时拉取的") }}<code>/models</code>{{ tSrc("（不同套餐可见模型不同），网关没有\"默认模型\"； 探活请求强制") }}<code>stream: true</code>{{ tSrc("，并核对上游自报模型是否与请求一致。 生图模型（如") }}<code>gpt-image-1</code>{{ tSrc("）不在这个列表里，它在「设置 → 生图模型」里单独配置。") }}</n-alert>
 
       <div class="row">
         <n-select
@@ -64,14 +60,11 @@ defineExpose({ openForAccount });
         <n-button :loading="loadingModels" @click="loadModels(true)">
           {{ loadingModels ? tSrc("拉取中 ") + elapsed.toFixed(1) + "s" : tSrc("刷新模型") }}
         </n-button>
-        <n-button type="primary" :loading="anyProbing" :disabled="!selected" @click="test()">
-          开始测试
-        </n-button>
+        <n-button type="primary" :loading="anyProbing" :disabled="!selected" @click="test()">{{ tSrc("开始测试") }}</n-button>
       </div>
 
-      <div v-if="fetchedAt" class="dim" style="font-size: 12px">
-        模型列表更新于 {{ fmtTime(fetchedAt) }} · 来源{{ source === "account" ? tSrc("该账号") : tSrc("号池并集") }}
-        <template v-if="tookMs"> · 本次拉取 {{ (tookMs / 1000).toFixed(1) }} 秒</template>
+      <div v-if="fetchedAt" class="dim" style="font-size: 12px">{{ tSrc("模型列表更新于") }}{{ fmtTime(fetchedAt) }}{{ tSrc("· 来源") }}{{ source === "account" ? tSrc("该账号") : tSrc("号池并集") }}
+        <template v-if="tookMs">{{ tSrc("· 本次拉取") }}{{ (tookMs / 1000).toFixed(1) }}{{ tSrc("秒") }}</template>
       </div>
 
       <Transition name="slide-up">
@@ -80,7 +73,7 @@ defineExpose({ openForAccount });
             <b>{{ result.ok ? (result.degraded ? tSrc("通过（响应偏慢）") : tSrc("通过")) : tSrc("未通过") }}</b> · {{ result.model }}
           </n-alert>
           <n-descriptions :column="isMobile ? 1 : 2" size="small" bordered label-placement="left" style="margin-top: 10px">
-            <n-descriptions-item :label="tSrc('总耗时')">{{ result.latencyMs }} 毫秒</n-descriptions-item>
+            <n-descriptions-item :label="tSrc('总耗时')">{{ result.latencyMs }}{{ tSrc("毫秒") }}</n-descriptions-item>
             <n-descriptions-item :label="tSrc('首字耗时')">
               {{ result.ttftMs !== undefined ? result.ttftMs + tSrc(" 毫秒") : "—" }}
             </n-descriptions-item>

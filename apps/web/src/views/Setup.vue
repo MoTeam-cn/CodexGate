@@ -53,10 +53,7 @@ async function submit(): Promise<void> {
 <template>
   <n-card size="small" :title="t('auth.setupTitle')" :style="{ maxWidth: '460px', margin: '48px auto' }">
     <n-space vertical :size="12">
-      <n-alert type="info" :bordered="false">
-        第一次使用，先给自己设一个<b>{{ tSrc('面板口令') }}</b>。口令只以 scrypt 哈希保存在服务器，
-        <b>{{ tSrc('无法找回') }}</b>{{ tSrc('；忘了就得在服务器上执行') }} <code>node server/cli.ts reset-key</code> 重置。
-      </n-alert>
+      <n-alert type="info" :bordered="false">{{ tSrc("第一次使用，先给自己设一个") }}<b>{{ tSrc('面板口令') }}</b>{{ tSrc("。口令只以 scrypt 哈希保存在服务器，") }}<b>{{ tSrc('无法找回') }}</b>{{ tSrc('；忘了就得在服务器上执行') }} <code>node server/cli.ts reset-key</code>{{ tSrc("重置。") }}</n-alert>
 
       <n-form @submit.prevent="submit">
         <n-form-item :label="t('auth.password')" :show-feedback="false">
@@ -64,7 +61,7 @@ async function submit(): Promise<void> {
         </n-form-item>
         <div class="row" style="margin: 6px 0 10px">
           <n-tag size="tiny" :bordered="false" :type="strength.type">{{ strength.text }}</n-tag>
-          <span class="dim" style="font-size: 11px">口令不会离开浏览器明文：走 ECDH+AES-GCM 加密通道</span>
+          <span class="dim" style="font-size: 11px">{{ tSrc("口令不会离开浏览器明文：走 ECDH+AES-GCM 加密通道") }}</span>
         </div>
         <n-form-item :label="t('auth.passwordAgain')" :show-feedback="false">
           <n-input v-model:value="confirm" type="password" show-password-on="click" @keyup.enter="submit" />
@@ -75,9 +72,7 @@ async function submit(): Promise<void> {
 
       <n-button type="primary" block :loading="busy" @click="submit">{{ t("auth.setup") }}</n-button>
 
-      <div class="dim" style="font-size: 11px">
-        服务器身份指纹 <code>{{ fingerprint || "—" }}</code>（首次信任后会钉住，指纹变化会拒绝连接）
-      </div>
+      <div class="dim" style="font-size: 11px">{{ tSrc("服务器身份指纹") }}<code>{{ fingerprint || "—" }}</code>{{ tSrc("（首次信任后会钉住，指纹变化会拒绝连接）") }}</div>
     </n-space>
   </n-card>
 </template>

@@ -233,14 +233,9 @@ onMounted(() => { void load(); void loadModels(); });
                 :placeholder="tSrc('从号池支持的模型里选，也可以直接输入自定义名')"
                 :max-tag-count="isMobile ? 2 : 4"
               />
-              <n-alert v-if="!poolModels.length && !busy.is('key.models')" type="warning" :bordered="false">
-                号池里还没有模型可选：先去「号池」登录一个账号，再点「同步模型」。
-                现在也可以直接输入模型名（会当作白名单项）。
-              </n-alert>
+              <n-alert v-if="!poolModels.length && !busy.is('key.models')" type="warning" :bordered="false">{{ tSrc("号池里还没有模型可选：先去「号池」登录一个账号，再点「同步模型」。 现在也可以直接输入模型名（会当作白名单项）。") }}</n-alert>
               <div class="row" style="justify-content: space-between">
-                <span class="dim" style="font-size: 12px">
-                  选项来自号池并集（就是 <code>/v1/models</code> 返回的 {{ poolModels.length }} 个模型）
-                </span>
+                <span class="dim" style="font-size: 12px">{{ tSrc("选项来自号池并集（就是") }}<code>/v1/models</code>{{ tSrc("返回的") }}{{ poolModels.length }}{{ tSrc("个模型）") }}</span>
                 <span class="row" style="gap: 6px">
                   <n-button size="tiny" quaternary :loading="busy.is('key.models')" @click="loadModels(true)">{{ tSrc('同步模型') }}</n-button>
                   <n-button size="tiny" quaternary :disabled="!modelOptions.length" @click="form.modelAllow = modelOptions.map((m) => m.value)">{{ tSrc('全选') }}</n-button>
@@ -263,9 +258,7 @@ onMounted(() => { void load(); void loadModels(); });
             </n-space>
           </n-form-item>
 
-          <n-checkbox v-model:checked="form.useCodexFingerprint">
-            强制 Codex 指纹守卫（第三方客户端请关掉）
-          </n-checkbox>
+          <n-checkbox v-model:checked="form.useCodexFingerprint">{{ tSrc("强制 Codex 指纹守卫（第三方客户端请关掉）") }}</n-checkbox>
           <n-space>
             <n-button type="primary" :loading="busy.is('key.save')" @click="create">{{ tSrc('签发') }}</n-button>
             <span class="dim" style="font-size: 12px">{{ tSrc('密钥只会显示一次，记得立刻复制。') }}</span>
@@ -308,7 +301,7 @@ onMounted(() => { void load(); void loadModels(); });
               </n-tag>
             </div>
             <div class="dim" style="font-size: 11px; margin-top: 4px">
-              {{ r.useCodexFingerprint ? tSrc("强制指纹") : tSrc("仅补齐") }} · 最近 {{ fmtTime(r.lastUsedAt) }}
+              {{ r.useCodexFingerprint ? tSrc("强制指纹") : tSrc("仅补齐") }}{{ tSrc("· 最近") }}{{ fmtTime(r.lastUsedAt) }}
             </div>
             <n-space style="margin-top: 8px" :size="6">
               <n-button size="tiny" @click="update(r.id, r.enabled ? 'disable' : 'enable', r.enabled ? tSrc('已停用') : tSrc('已启用'))">

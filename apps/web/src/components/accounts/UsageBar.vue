@@ -30,7 +30,6 @@ const sub = computed(() => props.label + tSrc(" · 已用 ") + Math.round(used.v
       style="margin-top: 2px"
     />
     <div class="dim" :style="{ fontSize: compact ? '11px' : '12px' }">
-      {{ relativeText(win.resetAt) }}重置
-    </div>
+      {{ relativeText(win.resetAt) }}{{ tSrc("重置") }}</div>
   </div>
 </template>

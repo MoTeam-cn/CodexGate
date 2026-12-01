@@ -41,8 +41,7 @@ const { t } = useI18n();
         <div class="mono dim" style="word-break: break-all">{{ data.configPath }}</div>
         <div class="row" style="margin-top: 8px">
           <n-button size="tiny" @click="copyText(data.configPath)">{{ t("common.copy") }}</n-button>
-          <n-tag v-if="data.overridden.length" size="small" :bordered="false" type="warning">
-            面板覆盖 {{ data.overridden.length }} 项（{{ data.overridden.join(", ") }}）
+          <n-tag v-if="data.overridden.length" size="small" :bordered="false" type="warning">{{ tSrc("面板覆盖") }}{{ data.overridden.length }}{{ tSrc("项（") }}{{ data.overridden.join(", ") }}）
           </n-tag>
           <span class="dim" style="font-size: 12px">{{ tSrc('面板改的值会落库并回写 config.yaml，优先级高于文件') }}</span>
         </div>
@@ -82,10 +81,7 @@ const { t } = useI18n();
               :image-test="imageTest"
               :on-test-image="testImage"
             />
-            <n-alert type="info" :bordered="false">
-              没有tSrc("默认推理模型")这一项：模型清单按账号实时从 <code>/models</code> 拉取，
-              请求没写 model 时用并集里第一个；探活在「模型/探活」弹窗里从该账号的列表里选。
-            </n-alert>
+            <n-alert type="info" :bordered="false">{{ tSrc("没有\"默认推理模型\"这一项：模型清单按账号实时从") }}<code>/models</code>{{ tSrc("拉取， 请求没写 model 时用并集里第一个；探活在「模型/探活」弹窗里从该账号的列表里选。") }}</n-alert>
           </n-space>
         </n-collapse-item>
 

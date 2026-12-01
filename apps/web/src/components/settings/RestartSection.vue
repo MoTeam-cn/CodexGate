@@ -19,7 +19,5 @@ defineProps<{ restart: Record<string, any>; configPath: string }>();
       </div>
     </n-gi>
   </n-grid>
-  <div class="dim" style="font-size: 12px; margin-top: 8px">
-    这些项修改后需要重启进程：编辑 <code>{{ configPath }}</code> 的 restart 段，然后重启。
-  </div>
+  <div class="dim" style="font-size: 12px; margin-top: 8px">{{ tSrc("这些项修改后需要重启进程：编辑") }}<code>{{ configPath }}</code>{{ tSrc("的 restart 段，然后重启。") }}</div>
 </template>

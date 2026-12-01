@@ -100,10 +100,10 @@ function pctType(pct: number): "success" | "warning" | "error" {
         <n-descriptions :column="1" size="small" bordered label-placement="left">
           <n-descriptions-item :label="tSrc('5H 额度')">
             <div class="cell-line">
-              <n-tag size="tiny" :bordered="false" :type="pctType(u.primary.usedPercent ?? 0)">已用 {{ u.primary.usedPercent ?? 0 }}%</n-tag>
+              <n-tag size="tiny" :bordered="false" :type="pctType(u.primary.usedPercent ?? 0)">{{ tSrc("已用") }}{{ u.primary.usedPercent ?? 0 }}%</n-tag>
               <n-tag size="tiny" :bordered="false">{{ durationText(u.primary.windowSec) }}</n-tag>
               <n-tooltip placement="top">
-                <template #trigger><span class="dim">{{ resetText(u.primary.resetAt) }}后重置</span></template>
+                <template #trigger><span class="dim">{{ resetText(u.primary.resetAt) }}{{ tSrc("后重置") }}</span></template>
                 <TipCard
                   :title="tSrc('5H 额度重置')"
                   :tags="[{ text: tSrc('已用 ') + (u.primary.usedPercent ?? 0) + '%', type: 'info' }, { text: tSrc('窗口 ') + durationText(u.primary.windowSec), type: 'default' }]"
@@ -118,10 +118,10 @@ function pctType(pct: number): "success" | "warning" | "error" {
           </n-descriptions-item>
           <n-descriptions-item :label="tSrc('7D 额度')">
             <div class="cell-line">
-              <n-tag size="tiny" :bordered="false" :type="pctType(u.secondary.usedPercent ?? 0)">已用 {{ u.secondary.usedPercent ?? 0 }}%</n-tag>
+              <n-tag size="tiny" :bordered="false" :type="pctType(u.secondary.usedPercent ?? 0)">{{ tSrc("已用") }}{{ u.secondary.usedPercent ?? 0 }}%</n-tag>
               <n-tag size="tiny" :bordered="false">{{ durationText(u.secondary.windowSec) }}</n-tag>
               <n-tooltip placement="top">
-                <template #trigger><span class="dim">{{ resetText(u.secondary.resetAt) }}后重置</span></template>
+                <template #trigger><span class="dim">{{ resetText(u.secondary.resetAt) }}{{ tSrc("后重置") }}</span></template>
                 <TipCard
                   :title="tSrc('7D 额度重置')"
                   :tags="[{ text: tSrc('已用 ') + (u.secondary.usedPercent ?? 0) + '%', type: 'info' }, { text: tSrc('窗口 ') + durationText(u.secondary.windowSec), type: 'default' }]"
@@ -145,11 +145,9 @@ function pctType(pct: number): "success" | "warning" | "error" {
           </n-descriptions-item>
           <n-descriptions-item :label="tSrc('消费控制')">
             {{ u.spendControl.reached ? tSrc("已触达消费上限") : tSrc("未触达") }}
-            <span v-if="u.spendControl.individualLimit !== null" class="dim">· 个人上限 {{ u.spendControl.individualLimit }}</span>
+            <span v-if="u.spendControl.individualLimit !== null" class="dim">{{ tSrc("· 个人上限") }}{{ u.spendControl.individualLimit }}</span>
           </n-descriptions-item>
-          <n-descriptions-item :label="tSrc('限流重置券')">
-            可用 {{ u.resetCredits.availableCount ?? 0 }} 张
-            <span class="dim">· 本账号可用 {{ u.resetCredits.applicableAvailableCount ?? 0 }} 张</span>
+          <n-descriptions-item :label="tSrc('限流重置券')">{{ u.resetCredits.availableCount ?? 0 }}{{ tSrc(" 张可用") }}<span class="dim">{{ tSrc("· 本账号可用") }}{{ u.resetCredits.applicableAvailableCount ?? 0 }}</span>
           </n-descriptions-item>
           <n-descriptions-item :label="tSrc('模型可用性')">
             <n-space v-if="u.models.length" :size="4">
@@ -166,9 +164,7 @@ function pctType(pct: number): "success" | "warning" | "error" {
           <n-descriptions-item :label="tSrc('额度更新时间')">{{ fmtTime(account.usageCheckedAt) }}</n-descriptions-item>
         </n-descriptions>
       </template>
-      <n-alert v-else type="info" :bordered="false" style="margin-top: 12px">
-        还没有用量数据，点下面的「刷新额度」拉一次。
-      </n-alert>
+      <n-alert v-else type="info" :bordered="false" style="margin-top: 12px">{{ tSrc("还没有用量数据，点下面的「刷新额度」拉一次。") }}</n-alert>
 
       <n-collapse v-if="account.usageRaw" style="margin-top: 12px">
         <n-collapse-item :title="tSrc('上游原始响应')" name="raw">
@@ -176,7 +172,7 @@ function pctType(pct: number): "success" | "warning" | "error" {
         </n-collapse-item>
       </n-collapse>
 
-      <div v-if="account.usageError" class="dim" style="margin-top: 10px">上次错误：{{ account.usageError }}</div>
+      <div v-if="account.usageError" class="dim" style="margin-top: 10px">{{ tSrc("上次错误：") }}{{ account.usageError }}</div>
     </template>
 
     <template #footer>

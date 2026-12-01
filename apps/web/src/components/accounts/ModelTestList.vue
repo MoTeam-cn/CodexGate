@@ -49,8 +49,7 @@ function contextTooltip(m: ModelInfo): string {
 <template>
   <div>
     <div class="row" style="justify-content: space-between; margin-bottom: 6px">
-      <span class="dim" style="font-size: 12px">
-        共 {{ models.length }} 个模型{{ keyword ? tSrc("，匹配 ") + visible.length + tSrc(" 个") : "" }}
+      <span class="dim" style="font-size: 12px">{{ tSrc("共") }}{{ models.length }}{{ tSrc("个模型") }}{{ keyword ? tSrc("，匹配 ") + visible.length + tSrc(" 个") : "" }}
       </span>
       <n-input v-model:value="keywordProxy" size="tiny" clearable :placeholder="tSrc('搜索模型名')" style="width: 170px" />
     </div>

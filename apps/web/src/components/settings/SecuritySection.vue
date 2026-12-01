@@ -46,10 +46,7 @@ function logout(): void {
 
 <template>
   <n-space vertical :size="12">
-    <n-alert type="info" :bordered="false">
-      面板口令以 <b>{{ tSrc('scrypt 哈希') }}</b> 存在服务器，不会下发、无法找回。忘了就在服务器执行
-      <code>node server/cli.ts reset-key</code>，然后重新初始化。
-    </n-alert>
+    <n-alert type="info" :bordered="false">{{ tSrc("面板口令以") }}<b>{{ tSrc('scrypt 哈希') }}</b>{{ tSrc("存在服务器，不会下发、无法找回。忘了就在服务器执行") }}<code>node server/cli.ts reset-key</code>{{ tSrc("，然后重新初始化。") }}</n-alert>
 
     <div>
       <div class="field-label">{{ tSrc('通道加密实现') }}</div>
@@ -64,9 +61,7 @@ function logout(): void {
     <div>
       <div class="field-label">{{ tSrc('服务器身份指纹（首次访问即固定在浏览器）') }}</div>
       <n-tag size="small" :bordered="false" type="info"><span class="mono">{{ fingerprint || "—" }}</span></n-tag>
-      <div class="dim" style="font-size: 11px; margin-top: 4px">
-        每次握手服务端都用这个身份密钥给临时公钥签名；指纹一变浏览器就拒绝连接（防中间人）。
-      </div>
+      <div class="dim" style="font-size: 11px; margin-top: 4px">{{ tSrc("每次握手服务端都用这个身份密钥给临时公钥签名；指纹一变浏览器就拒绝连接（防中间人）。") }}</div>
     </div>
 
     <div>

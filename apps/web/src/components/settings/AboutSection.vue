@@ -26,14 +26,12 @@ const cacheHint = computed(() => {
     <div class="row">
       <span class="field-label" style="margin: 0">{{ tSrc('当前版本') }}</span>
       <n-tag size="small" :bordered="false" class="mono">v{{ props.version }}</n-tag>
-      <n-tag v-if="hasUpdate" size="small" :bordered="false" type="warning">有新版本 v{{ info?.latest }}</n-tag>
+      <n-tag v-if="hasUpdate" size="small" :bordered="false" type="warning">{{ tSrc("有新版本 v") }}{{ info?.latest }}</n-tag>
     </div>
 
     <div class="row">
       <n-button size="small" :loading="checking" @click="checkForUpdate(props.version, true)">{{ tSrc('检查更新') }}</n-button>
-      <n-button size="small" quaternary tag="a" :href="'https://github.com/' + REPO" target="_blank" rel="noreferrer">
-        GitHub 仓库
-      </n-button>
+      <n-button size="small" quaternary tag="a" :href="'https://github.com/' + REPO" target="_blank" rel="noreferrer">{{ tSrc("GitHub 仓库") }}</n-button>
       <n-button size="small" quaternary tag="a" :href="info?.url ?? 'https://github.com/' + REPO + '/releases'" target="_blank" rel="noreferrer">
         Releases
       </n-button>
@@ -41,9 +39,7 @@ const cacheHint = computed(() => {
 
     <div class="dim" style="font-size: 11px">{{ cacheHint }}</div>
 
-    <div v-if="hasUpdate" class="dim" style="font-size: 12px">
-      最新版本 v{{ info?.latest }}：拉新镜像（<code>docker pull ghcr.io/moteam-cn/codexgate:latest</code>）或
-      <code>git pull</code> {{ tSrc('后重新') }} <code>npm --prefix web run build</code>。
+    <div v-if="hasUpdate" class="dim" style="font-size: 12px">{{ tSrc("最新版本 v") }}{{ info?.latest }}{{ tSrc("：拉新镜像（") }}<code>docker pull ghcr.io/moteam-cn/codexgate:latest</code>{{ tSrc("）或") }}<code>git pull</code> {{ tSrc('后重新') }} <code>npm --prefix web run build</code>。
     </div>
   </n-space>
 </template>

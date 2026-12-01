@@ -147,7 +147,7 @@ onMounted(load);
 
     <n-card size="small">
       <template #header>{{ tSrc('请求日志') }}</template>
-      <template #header-extra><span class="dim" style="font-size: 12px">{{ rows.length }} 条</span></template>
+      <template #header-extra><span class="dim" style="font-size: 12px">{{ rows.length }}{{ tSrc("条") }}</span></template>
 
       <n-spin v-if="loading" style="display: block; margin: 30px auto" />
       <n-empty v-else-if="!rows.length" :description="tSrc('没有匹配的请求（先签个 Key 发一次请求）')" style="padding: 30px 0" />
@@ -176,8 +176,7 @@ onMounted(load);
           <div v-if="r.responseModel && r.responseModel !== r.sentModel" class="mono" style="font-size: 11px; color: #8b93a7">
             ↳ {{ r.responseModel }}
           </div>
-          <div class="dim mono" style="font-size: 11px; margin-top: 4px">
-            输入 {{ r.inputTokens }} / 缓存 {{ r.cachedInputTokens }} / 输出 {{ r.outputTokens }} · {{ r.latencyMs }}ms · 账号 #{{ r.accountId ?? "-" }}
+          <div class="dim mono" style="font-size: 11px; margin-top: 4px">{{ tSrc("输入") }}{{ r.inputTokens }}{{ tSrc("/ 缓存") }}{{ r.cachedInputTokens }}{{ tSrc("/ 输出") }}{{ r.outputTokens }} · {{ r.latencyMs }}{{ tSrc("ms · 账号 #") }}{{ r.accountId ?? "-" }}
             <span v-if="r.serviceTier"> · {{ r.serviceTier }}</span>
           </div>
           <div v-if="r.detail" class="dim mono" style="font-size: 11px; margin-top: 2px">{{ r.detail.slice(0, 90) }}</div>

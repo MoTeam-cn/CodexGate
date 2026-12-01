@@ -56,7 +56,7 @@ onUnmounted(() => { if (timer !== null) window.clearInterval(timer); });
           <n-switch v-model:value="auto" size="small" @update:value="syncTimer" />
           <span class="dim" style="font-size: 12px">{{ tSrc('每 5s 自动刷新') }}</span>
         </span>
-        <span class="dim" style="font-size: 12px">最近 {{ rows.length }} 条</span>
+        <span class="dim" style="font-size: 12px">{{ tSrc("最近") }}{{ rows.length }}{{ tSrc("条") }}</span>
       </n-space>
     </n-card>
 

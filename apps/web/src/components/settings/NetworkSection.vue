@@ -37,9 +37,7 @@ function num(key: string, v: number | null): void {
         <n-button size="small" :loading="busy.is('net.test')" @click="onTest()">{{ tSrc('测试连通性') }}</n-button>
         <n-button size="small" :loading="busy.is('net.egress')" @click="onEgress()">{{ tSrc('出口自检') }}</n-button>
       </div>
-      <div class="dim" style="font-size: 11px; margin-top: 4px">
-        支持 http / https / socks5 / socks5h；socks5 也会把域名交给代理解析，避免按 IP 分流偷偷直连。
-      </div>
+      <div class="dim" style="font-size: 11px; margin-top: 4px">{{ tSrc("支持 http / https / socks5 / socks5h；socks5 也会把域名交给代理解析，避免按 IP 分流偷偷直连。") }}</div>
     </div>
 
     <Transition name="slide-up">

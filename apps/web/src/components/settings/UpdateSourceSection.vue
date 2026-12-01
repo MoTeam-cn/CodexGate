@@ -19,9 +19,7 @@ defineProps<{ hot: Record<string, any>; onTouch: (k: string) => void }>();
     <div>
       <div class="field-label">{{ tSrc('GitHub API 基址（连不上就换镜像）') }}</div>
       <n-input v-model:value="hot.updateApiBase" size="small" placeholder="https://api.github.com" @update:value="onTouch('updateApiBase')" />
-      <div class="dim" style="font-size: 11px; margin-top: 4px">
-        国内可填镜像，例如 <code>https://api.kkgithub.com</code> 或自建反代；留空用官方地址。
-      </div>
+      <div class="dim" style="font-size: 11px; margin-top: 4px">{{ tSrc("国内可填镜像，例如") }}<code>https://api.kkgithub.com</code>{{ tSrc("或自建反代；留空用官方地址。") }}</div>
     </div>
 
     <div class="row" style="gap: 16px; flex-wrap: wrap">
@@ -39,8 +37,6 @@ defineProps<{ hot: Record<string, any>; onTouch: (k: string) => void }>();
       </div>
     </div>
 
-    <div class="dim" style="font-size: 11px">
-      面板里的检查先问服务端（可走代理/镜像），服务端也不通时浏览器直连 api.github.com 兜底；结果都在浏览器缓存 6 小时。
-    </div>
+    <div class="dim" style="font-size: 11px">{{ tSrc("面板里的检查先问服务端（可走代理/镜像），服务端也不通时浏览器直连 api.github.com 兜底；结果都在浏览器缓存 6 小时。") }}</div>
   </n-space>
 </template>

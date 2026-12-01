@@ -71,19 +71,19 @@ onMounted(load);
         <n-gi span="1 s:1 m:1 l:1">
           <n-card size="small" hoverable>
             <n-statistic :label="tSrc('账号')" :value="data.accounts.total">
-              <template #suffix><span class="dim" style="font-size: 12px">/ {{ data.accounts.active }} 可用</span></template>
+              <template #suffix><span class="dim" style="font-size: 12px">/ {{ data.accounts.active }}{{ tSrc("可用") }}</span></template>
             </n-statistic>
             <div class="row" style="margin-top: 8px">
-              <n-tag size="small" :bordered="false" type="success">{{ data.accounts.active }} 可用</n-tag>
-              <n-tag size="small" :bordered="false" type="warning">{{ data.accounts.exhausted }} 额度用尽</n-tag>
-              <n-tag size="small" :bordered="false" type="error">{{ data.accounts.error }} 异常</n-tag>
+              <n-tag size="small" :bordered="false" type="success">{{ data.accounts.active }}{{ tSrc("可用") }}</n-tag>
+              <n-tag size="small" :bordered="false" type="warning">{{ data.accounts.exhausted }}{{ tSrc("额度用尽") }}</n-tag>
+              <n-tag size="small" :bordered="false" type="error">{{ data.accounts.error }}{{ tSrc("异常") }}</n-tag>
             </div>
           </n-card>
         </n-gi>
         <n-gi>
           <n-card size="small" hoverable>
             <n-statistic label="API Key" :value="data.keys" />
-            <div class="dim" style="margin-top: 8px; font-size: 12px">会话绑定 {{ data.sticky }} 条</div>
+            <div class="dim" style="margin-top: 8px; font-size: 12px">{{ tSrc("会话绑定") }}{{ data.sticky }}{{ tSrc("条") }}</div>
           </n-card>
         </n-gi>
         <n-gi>
@@ -91,7 +91,7 @@ onMounted(load);
             <n-statistic :label="tSrc('24h 请求')" :value="data.tokens.requests" />
             <div class="row" style="margin-top: 8px">
               <n-tooltip placement="top">
-                <template #trigger><n-tag size="tiny" :bordered="false">输入 {{ formatObj(data.tokens.input) }}</n-tag></template>
+                <template #trigger><n-tag size="tiny" :bordered="false">{{ tSrc("输入") }}{{ formatObj(data.tokens.input) }}</n-tag></template>
                 <TipCard
                   :title="tSrc('输入 token（近 24 小时）')"
                   :rows="[{ label: tSrc('合计'), value: String(data.tokens.input), strong: true }]"
@@ -99,14 +99,14 @@ onMounted(load);
                 />
               </n-tooltip>
               <n-tooltip placement="top">
-                <template #trigger><n-tag size="tiny" :bordered="false">输出 {{ formatObj(data.tokens.output) }}</n-tag></template>
+                <template #trigger><n-tag size="tiny" :bordered="false">{{ tSrc("输出") }}{{ formatObj(data.tokens.output) }}</n-tag></template>
                 <TipCard
                   :title="tSrc('输出 token（近 24 小时）')"
                   :rows="[{ label: tSrc('合计'), value: String(data.tokens.output), strong: true }]"
                 />
               </n-tooltip>
               <n-tooltip placement="top">
-                <template #trigger><n-tag size="tiny" :bordered="false">缓存 {{ formatObj(data.tokens.cached) }}</n-tag></template>
+                <template #trigger><n-tag size="tiny" :bordered="false">{{ tSrc("缓存") }}{{ formatObj(data.tokens.cached) }}</n-tag></template>
                 <TipCard
                   :title="tSrc('缓存命中 token')"
                   :rows="[{ label: tSrc('命中'), value: String(data.tokens.cached), strong: true }]"
@@ -128,10 +128,7 @@ onMounted(load);
                 <div class="dim" style="margin-top: 8px; font-size: 12px">
                   {{ data.models.fetchedAt ? fmtTime(data.models.fetchedAt) : tSrc("尚未拉取") }}
                 </div>
-              </template>
-              模型目录按账号实时拉取后取并集：请求没写 model 时用并集里第一个，探活在账号自己的列表里选。
-              这里的数量就是 <code>/v1/models</code> 会返回的模型数。
-            </n-tooltip>
+              </template>{{ tSrc("模型目录按账号实时拉取后取并集：请求没写 model 时用并集里第一个，探活在账号自己的列表里选。 这里的数量就是") }}<code>/v1/models</code>{{ tSrc("会返回的模型数。") }}</n-tooltip>
           </n-card>
         </n-gi>
       </n-grid>
@@ -147,10 +144,8 @@ onMounted(load);
             {{ auditOf(a.audit).text }} · {{ a.count }}
           </n-tag>
         </n-space>
-        <n-alert v-else type="info" :bordered="false">还没有请求记录。发一次请求后这里会出现tSrc("响应自报模型 vs 实发模型")的判定。</n-alert>
-        <div class="dim" style="margin-top: 10px; font-size: 12px">
-          「疑似掺水」= 上游自报的模型与实际请求的不是同族；「同族别名」= 只差 -latest 或日期后缀，不算问题。
-        </div>
+        <n-alert v-else type="info" :bordered="false">{{ tSrc("还没有请求记录。发一次请求后这里会出现\"响应自报模型 vs 实发模型\"的判定。") }}</n-alert>
+        <div class="dim" style="margin-top: 10px; font-size: 12px">{{ tSrc("「疑似掺水」= 上游自报的模型与实际请求的不是同族；「同族别名」= 只差 -latest 或日期后缀，不算问题。") }}</div>
       </n-card>
 
       <n-card size="small" :title="tSrc('出口自检（Cloudflare /cdn-cgi/trace）')">
@@ -163,17 +158,13 @@ onMounted(load);
           </n-space>
           <n-alert v-else type="success" :bordered="false">{{ egress.message }}</n-alert>
           <n-space style="margin-top: 10px">
-            <n-tag v-if="egress.proxied" size="small" :bordered="false">
-              出口 {{ egress.proxied.ip }} · {{ egress.proxied.loc }}/{{ egress.proxied.colo }} · {{ egress.proxied.tls }}
+            <n-tag v-if="egress.proxied" size="small" :bordered="false">{{ tSrc("出口") }}{{ egress.proxied.ip }} · {{ egress.proxied.loc }}/{{ egress.proxied.colo }} · {{ egress.proxied.tls }}
             </n-tag>
-            <n-tag v-if="egress.direct" size="small" :bordered="false">
-              直连 {{ egress.direct.ip }} · {{ egress.direct.loc }}
+            <n-tag v-if="egress.direct" size="small" :bordered="false">{{ tSrc("直连") }}{{ egress.direct.ip }} · {{ egress.direct.loc }}
             </n-tag>
           </n-space>
         </template>
-        <n-alert v-else type="info" :bordered="false">
-          还没测过。启动时 <code>IP_CHECK=off</code> 会跳过自检，点右上角「重测」或去设置页跑一次。
-        </n-alert>
+        <n-alert v-else type="info" :bordered="false">{{ tSrc("还没测过。启动时") }}<code>IP_CHECK=off</code>{{ tSrc("会跳过自检，点右上角「重测」或去设置页跑一次。") }}</n-alert>
       </n-card>
     </template>
   </div>

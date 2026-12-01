@@ -45,14 +45,8 @@ const {
             <n-radio-button value="auto">{{ tSrc('本机运行 · 自动回调') }}</n-radio-button>
           </n-radio-group>
 
-          <n-alert v-if="mode === 'manual'" type="info" :bordered="false">
-            不需要网关开放任何端口：生成链接 → 在自己浏览器打开并授权 → 浏览器会跳到
-            <code>127.0.0.1:1455/auth/callback?code=…&amp;state=…</code>（<b>{{ tSrc('页面打不开是正常的') }}</b>）→
-            把地址栏整条地址粘回来提交。
-          </n-alert>
-          <n-alert v-else type="info" :bordered="false">
-            网关与浏览器在同一台机器时用这个：本机 1455 端口接手回调，授权后自动建号。
-          </n-alert>
+          <n-alert v-if="mode === 'manual'" type="info" :bordered="false">{{ tSrc("不需要网关开放任何端口：生成链接 → 在自己浏览器打开并授权 → 浏览器会跳到") }}<code>127.0.0.1:1455/auth/callback?code=…&amp;state=…</code>（<b>{{ tSrc('页面打不开是正常的') }}</b>{{ tSrc("）→ 把地址栏整条地址粘回来提交。") }}</n-alert>
+          <n-alert v-else type="info" :bordered="false">{{ tSrc("网关与浏览器在同一台机器时用这个：本机 1455 端口接手回调，授权后自动建号。") }}</n-alert>
 
           <n-steps size="small" :current="stepCurrent">
             <n-step :title="tSrc('生成链接')" :description="mode === 'manual' ? tSrc('复制到任意浏览器') : tSrc('自动打开浏览器')" />
@@ -67,14 +61,14 @@ const {
             <n-button :disabled="!authUrl" :loading="checking" @click="checkNow()">{{ tSrc('检查结果') }}</n-button>
             <n-button quaternary :disabled="!authUrl" @click="cancel()">{{ tSrc('取消') }}</n-button>
             <n-tag v-if="polling" size="small" type="info" :bordered="false">{{ tSrc('等待授权中…') }}</n-tag>
-            <n-tag v-if="pending" size="small" :bordered="false">待处理 {{ pending }} 个</n-tag>
+            <n-tag v-if="pending" size="small" :bordered="false">{{ tSrc("待处理") }}{{ pending }}{{ tSrc("个") }}</n-tag>
           </n-space>
 
           <template v-if="authUrl">
             <n-input :value="authUrl" readonly type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" />
             <div class="row">
               <n-button size="tiny" @click="copyText(authUrl)">{{ tSrc('复制链接') }}</n-button>
-              <span class="dim mono" style="font-size: 11px; word-break: break-all">回调地址 {{ redirectUri }}</span>
+              <span class="dim mono" style="font-size: 11px; word-break: break-all">{{ tSrc("回调地址") }}{{ redirectUri }}</span>
             </div>
           </template>
 
@@ -97,10 +91,7 @@ const {
             </n-alert>
           </Transition>
           <Transition name="slide-up">
-            <n-alert v-if="regionBlocked" type="warning" :bordered="false">
-              换票被地区拦截：到「设置 → 网络与出口」配好境外代理并「测试连通性」后重试。
-              登录走 <code>auth.openai.com</code>，与普通请求同样受出口地区限制。
-            </n-alert>
+            <n-alert v-if="regionBlocked" type="warning" :bordered="false">{{ tSrc("换票被地区拦截：到「设置 → 网络与出口」配好境外代理并「测试连通性」后重试。 登录走") }}<code>auth.openai.com</code>{{ tSrc("，与普通请求同样受出口地区限制。") }}</n-alert>
           </Transition>
         </n-space>
       </n-tab-pane>

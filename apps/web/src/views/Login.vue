@@ -72,11 +72,8 @@ onMounted(() => { void tryTicket(); });
 
       <n-button type="primary" block :loading="busy" @click="submit">{{ t("auth.login") }}</n-button>
 
-      <div class="dim" style="font-size: 11px">
-        忘了口令？在服务器执行 <code>node server/cli.ts reset-key</code> 后重新初始化。
-      </div>
-      <div class="dim" style="font-size: 11px">
-        指纹 <code>{{ fingerprint || "—" }}</code>
+      <div class="dim" style="font-size: 11px">{{ tSrc("忘了口令？在服务器执行") }}<code>node server/cli.ts reset-key</code>{{ tSrc("后重新初始化。") }}</div>
+      <div class="dim" style="font-size: 11px">{{ tSrc("指纹") }}<code>{{ fingerprint || "—" }}</code>
         <n-button text size="tiny" style="margin-left: 6px" @click="trustNewPin">{{ t("auth.trustNewFingerprint") }}</n-button>
       </div>
     </n-space>

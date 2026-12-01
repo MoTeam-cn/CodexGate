@@ -48,17 +48,14 @@ const imageOptions = computed(() => {
         <span class="dim" style="font-size: 11px">{{ tSrc('允许转发：') }}</span>
         <n-tag v-for="m in hot.imageModels ?? []" :key="m" size="tiny" :bordered="false" type="info">{{ m }}</n-tag>
       </div>
-      <div class="dim" style="font-size: 11px; margin-top: 4px">
-        自检走后台任务轮询（生图几十秒，同步等会被 CDN 超时切断），最多等 3 分钟。<br />
-        生图模型属于 <code>image_gen</code> {{ tSrc('独立命名空间，') }}<b>{{ tSrc('不在') }} <code>/models</code> {{ tSrc('里') }}</b>；不在这份清单里的 model 会被网关直接 404，
-        不会傻乎乎转发给上游。改清单请编辑 config.yaml 的 <code>imageModels</code>。
+      <div class="dim" style="font-size: 11px; margin-top: 4px">{{ tSrc("自检走后台任务轮询（生图几十秒，同步等会被 CDN 超时切断），最多等 3 分钟。") }}<br />{{ tSrc("生图模型属于独立命名空间") }}<code>image_gen</code>{{ tSrc("，不在 /models 里；不在清单里的 model 会被网关直接 404，不会转发给上游。改清单请编辑 config.yaml 的") }}<code>imageModels</code>{{ tSrc("。") }}
       </div>
 
       <n-alert v-if="imageTest" :type="imageTest.ok ? 'success' : 'error'" :bordered="false" style="margin-top: 8px">
         <div class="row" style="gap: 6px; margin-bottom: 4px">
           <n-tag size="tiny" :bordered="false" :type="imageTest.ok ? 'success' : 'error'">{{ imageTest.ok ? tSrc("通过") : tSrc("未通过") }}</n-tag>
           <n-tag size="tiny" :bordered="false">{{ imageTest.model }}</n-tag>
-          <n-tag v-if="imageTest.accountId" size="tiny" :bordered="false">账号 #{{ imageTest.accountId }}</n-tag>
+          <n-tag v-if="imageTest.accountId" size="tiny" :bordered="false">{{ tSrc("账号 #") }}{{ imageTest.accountId }}</n-tag>
           <n-tag v-if="imageTest.status" size="tiny" :bordered="false">HTTP {{ imageTest.status }}</n-tag>
           <n-tag v-if="imageTest.latencyMs" size="tiny" :bordered="false">{{ imageTest.latencyMs }} ms</n-tag>
           <n-tag v-if="imageTest.format" size="tiny" :bordered="false">{{ imageTest.format }} · {{ Math.round(imageTest.bytes / 1024) }} KB</n-tag>

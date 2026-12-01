@@ -44,13 +44,10 @@ onMounted(load);
 <template>
   <div class="page">
     <n-card size="small">
-      <n-alert type="info" :bordered="false">
-        思考链密文与账号强绑定。「严格」模式下绑定账号不可用会直接返回 409，绝不悄悄换号；
-        「剔除历史」模式才允许换号并丢弃历史思考链。
-      </n-alert>
+      <n-alert type="info" :bordered="false">{{ tSrc("思考链密文与账号强绑定。「严格」模式下绑定账号不可用会直接返回 409，绝不悄悄换号； 「剔除历史」模式才允许换号并丢弃历史思考链。") }}</n-alert>
       <n-space style="margin-top: 10px">
         <n-button size="small" :loading="loading" @click="load">{{ tSrc('刷新') }}</n-button>
-        <span class="dim" style="font-size: 12px">共 {{ rows.length }} 条</span>
+        <span class="dim" style="font-size: 12px">{{ tSrc("共") }}{{ rows.length }}{{ tSrc("条") }}</span>
       </n-space>
     </n-card>
 
@@ -72,8 +69,7 @@ onMounted(load);
       <n-space v-else vertical :size="8">
         <n-card v-for="r in rows" :key="r.sessionKey" size="small" embedded>
           <div class="mono" style="font-size: 11px; word-break: break-all">{{ r.sessionKey.slice(0, 48) }}</div>
-          <div class="dim" style="font-size: 11px; margin-top: 4px">
-            账号 #{{ r.accountId }} · {{ bindingKindOf(r.kind) }} · 过期 {{ fmtTime(r.expiresAt) }}
+          <div class="dim" style="font-size: 11px; margin-top: 4px">{{ tSrc("账号 #") }}{{ r.accountId }} · {{ bindingKindOf(r.kind) }}{{ tSrc("· 过期") }}{{ fmtTime(r.expiresAt) }}
           </div>
         </n-card>
       </n-space>

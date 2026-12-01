@@ -12,9 +12,7 @@ defineProps<{ hot: Record<string, any>; onTouch: (k: string) => void }>();
 </script>
 
 <template>
-  <n-alert type="warning" :bordered="false" style="margin-bottom: 10px">
-    这里的项会影响tSrc("像不像 Codex 客户端")。除非你清楚副作用，否则保持默认（strict / canonical / session）。
-  </n-alert>
+  <n-alert type="warning" :bordered="false" style="margin-bottom: 10px">{{ tSrc("这里的项会影响\"像不像 Codex 客户端\"。除非你清楚副作用，否则保持默认（strict / canonical / session）。") }}</n-alert>
 
   <n-grid :cols="1" :x-gap="12" :y-gap="10" item-responsive>
     <n-gi>

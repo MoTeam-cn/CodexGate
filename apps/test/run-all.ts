@@ -244,9 +244,37 @@ async function unitTests(): Promise<void> {
         lines.forEach((line, idx) => {
           /* 注释行不算 */
           if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
-          for (const m of line.matchAll(/tSrc\((["'])((?:(?!\1)[^\\])*)\1\)/g)) used.add(m[2]);
+          /* 手工扫描 tSrc(...)：字符串里可能有转义引号（"没有\"默认模型\"…"），正则容易漏 */
+          const scanTsrc = (src: string): { used: string[]; rest: string } => {
+            const found: string[] = [];
+            let rest = "";
+            let i = 0;
+            while (i < src.length) {
+              const at = src.indexOf("tSrc(", i);
+              if (at < 0) { rest += src.slice(i); break; }
+              rest += src.slice(i, at);
+              let j = at + 5;
+              const quote = src[j];
+              if (quote !== '"' && quote !== "'") { rest += src.slice(at, j); i = j; continue; }
+              let body = "";
+              j++;
+              while (j < src.length && src[j] !== quote) {
+                if (src[j] === "\\") { body += src[j + 1] === '"' ? '"' : src[j] + (src[j + 1] ?? ""); j += 2; continue; }
+                body += src[j];
+                j++;
+              }
+              j++; /* 跳过收尾引号 */
+              while (j < src.length && src[j] !== ")") j++;
+              j++;
+              found.push(body);
+              i = j;
+            }
+            return { used: found, rest };
+          };
+          const scanned = scanTsrc(line);
+          scanned.used.forEach((u) => used.add(u));
           /* 剩下的裸中文字符串字面量就是漏网之鱼 */
-          const stripped = line.replace(/tSrc\((["'])((?:(?!\1)[^\\])*)\1\)/g, "");
+          const stripped = scanned.rest;
           for (const m of stripped.matchAll(/(["'])((?:(?!\1)[^\\\n])*)\1/g)) {
             if (cjkRe.test(m[2])) bare.push(path3.basename(f) + ":" + (idx + 1) + " " + m[2].slice(0, 24));
           }
