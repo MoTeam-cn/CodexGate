@@ -36,7 +36,7 @@ restart:
   port: 8787
   host: "0.0.0.0"
   publicUrl: ""
-  dataDir: "C:/Users/XiaoMo/Desktop/Tools/Common/data"
+  dataDir: "./data"
   adminToken: ""                             # 留空 = 首次启动自动生成并打印一次
   oauthCallbackPort: 1455
   logLevel: "info"
