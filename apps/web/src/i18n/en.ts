@@ -279,5 +279,6 @@ export const en: Record<string, string> = {
   "settings.synced": "In sync",
   "settings.revert": "Revert",
   "settings.overrides": "Panel overrides {n} key(s) ({list})",
-  "settings.overrideHint": "Panel changes are stored in the DB and written back to config.yaml, overriding the file"
+  "settings.overrideHint": "Panel changes are stored in the DB and written back to config.yaml, overriding the file",
+  "common.copyManual": "Copy was blocked by the browser — the text below is selected, press Ctrl+C"
 };

@@ -17,6 +17,7 @@ import { evaluateEngine } from "../audit/engine-signal.ts";
 import { observeRateLimitHeaders } from "../pool/usage.ts";
 import { relayTurnState } from "../pool/turn-state.ts";
 import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "../translate/reasoning.ts";
+import { collectResponseSse } from "../translate/collect.ts";
 import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
 import { today } from "../store/keys.ts";
 import { getAccount } from "../store/accounts.ts";
@@ -55,6 +56,9 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     sendError(res, { status: 400, code: "invalid_json", requestId: reqId, message: "请求体不是合法 JSON" });
     return;
   }
+
+  /* 客户端是不是要流式：normalize 会强制 stream=true，所以这里先记下来 */
+  const clientWantsStream = body.stream === true;
 
   /* 请求规范化：去掉 chat 专有字段、补 codex 必带项，避免上游把这次请求看成"转译器" */
   const normalized = normalizeBody(body, { mode: cfg.bodyNormalize, hasReasoning: hasReasoningItems(body) });
@@ -210,6 +214,47 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       setUpstreamHeaders(res, upstream.headers, RESPONSE_DROP_HEADERS);
       res.writeHead(upstream.status);
       res.end(buf);
+      return;
+    }
+
+    /*
+     * 客户端要的是 JSON（stream 未设或 false）：
+     * 我们已经按 stream=true 发的上游，这里把 SSE 聚合成一份完整的 response 对象返回。
+     */
+    if (!clientWantsStream) {
+      const collected = await collectResponseSse(upstream.stream, upstream.headers);
+      const finalResponse = collected.response;
+      if (!finalResponse) {
+        insertRequestLog(db, {
+          reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+          accountId: account.id, keyId: key?.id ?? null, status: 502, outcome: "upstream_error",
+          errorCode: "aggregate_failed", latencyMs: Date.now() - started,
+          clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+          detail: truncate(collected.error ?? "聚合失败", 400)
+        });
+        sendError(res, { status: 502, code: "invalid_upstream_response", type: "server_error", requestId: reqId, message: "上游没有返回完整响应：" + (collected.error ?? "未知") });
+        return;
+      }
+      const audit = new ModelAudit();
+      audit.observe(finalResponse, "response.completed");
+      const verdict = modelVerdict(requestedModel, audit.model());
+      const usage = usageFromResponseBody(finalResponse);
+      insertRequestLog(db, {
+        reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+        responseModel: audit.model(), modelAudit: verdict,
+        accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
+        status: 200, outcome: "ok", latencyMs: Date.now() - started, usage, reasoningStripped: stripped,
+        clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+        serviceTier: audit.serviceTier(), reasoningEffort: requestedEffort, promptFingerprint: fingerprint,
+        detail: "aggregated events=" + collected.events + (normalized.changed.length ? " norm:" + normalized.changed.join(",") : "") +
+          (normalized.droppedKeys.length ? " drop:" + normalized.droppedKeys.join(",") : "")
+      });
+      if (key) addKeyUsage(db, key.id, usage, today());
+      const turnState2 = relayTurnState(db, sessionKey.key, account.id, upstream.headers, cfg.sessionStickyTtlSec);
+      if (turnState2) res.setHeader(H.codexTurnState, turnState2);
+      if (stripped) res.setHeader("x-cgw-reasoning-stripped", String(stripped));
+      res.setHeader("x-cgw-aggregated", "1");
+      sendJson(res, 200, finalResponse);
       return;
     }
 

@@ -250,6 +250,55 @@ async function unitTests(): Promise<void> {
     g.localStorage = oldStorage;
   }
 
+  console.log("\n[unit] 非流式聚合与参数剥离");
+  {
+    const { normalizeBody, stripUnsupported } = await import("../server/upstream/normalize.ts");
+    const { buildResponseFromEvents } = await import("../server/translate/collect.ts");
+
+    /* 上游只认流式 + 不认采样参数：normalizeBody 必须把这两件事做掉 */
+    const n1 = normalizeBody(
+      { model: "gpt-5.1-codex", stream: false, temperature: 0.7, top_p: 0.9, input: [] },
+      { mode: "canonical", hasReasoning: false }
+    );
+    eq(n1.body.stream, true, "非流式请求被改写成 stream=true（上游否则 400）");
+    ok(!("temperature" in n1.body), "temperature 被剥掉");
+    ok(!("top_p" in n1.body), "top_p 被剥掉");
+    ok(n1.droppedKeys.includes("temperature") && n1.droppedKeys.includes("top_p"), "剥掉的键有记录（进请求日志）");
+    ok(n1.changed.includes("stream=true"), "改写有记录");
+
+    const n2 = normalizeBody({ model: "m", stream: true, input: [] }, { mode: "canonical", hasReasoning: false });
+    eq(n2.body.stream, true, "本来就是流式的不动");
+    ok(!n2.changed.includes("stream=true"), "没有多此一举的改写记录");
+
+    /* chat 转译路径用的轻量版 */
+    const s1 = stripUnsupported({ stream: false, temperature: 1, top_p: 1, messages: [] });
+    eq(s1.body.stream, true, "stripUnsupported 也强制 stream");
+    ok(!("temperature" in s1.body) && s1.dropped.length === 2, "stripUnsupported 剥掉 2 个采样参数");
+
+    /* 聚合：有 response.completed 就直接用它的 response */
+    const full = { id: "resp_1", object: "response", model: "gpt-5.1-codex", status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "hi" }] }], usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 } };
+    const c1 = buildResponseFromEvents([{ event: "response.completed", data: { type: "response.completed", response: full } }]);
+    eq(c1.response?.id, "resp_1", "completed 事件 → 直接用整份 response");
+    eq(c1.terminal, "completed", "终态是 completed");
+
+    /* 没有 completed 事件：自己拼一个最小可用对象 */
+    const c2 = buildResponseFromEvents([
+      { event: "response.created", data: { type: "response.created", response: { id: "resp_2", model: "m", created_at: 1700000000 } } },
+      { event: "response.output_item.done", data: { type: "response.output_item.done", item: { type: "message", role: "assistant", content: [{ type: "output_text", text: "拼出来的" }] } } },
+      { event: "response.output_text.delta", data: { type: "response.output_text.delta", delta: "拼出来的" } }
+    ]);
+    eq(c2.response?.id, "resp_2", "没有 completed 也能拼出 response");
+    eq(c2.response?.output?.[0]?.content?.[0]?.text, "拼出来的", "拼出来的文本正确");
+    eq(c2.text, "拼出来的", "同时给出纯文本");
+
+    /* 失败事件 → 明确失败，不伪造成功 */
+    const c3 = buildResponseFromEvents([{ event: "response.failed", data: { type: "response.failed", response: { error: { message: "boom" } } } }]);
+    ok(c3.response === null && /boom/.test(String(c3.error)), "失败事件透出原因");
+
+    const c4 = buildResponseFromEvents([]);
+    ok(c4.response === null && !!c4.error, "空流 → 报错而不是空对象");
+  }
+
   console.log("\n[unit] 令牌自动刷新（tokenInfo / needsRefresh）");
   {
     const { tokenInfo } = await import("../server/pool/credentials.ts");
@@ -624,6 +673,26 @@ async function unitTests(): Promise<void> {
   eq(sealUntil(now + 999999, null, now), now + 6 * 3600, "封印封顶 6 小时");
   eq(classifyFailure(400, JSON.stringify({ error: { code: "context_length_exceeded", message: "x" } }), {}).kind, "context", "400 context → context");
   eq(classifyFailure(403, "Access blocked by Cloudflare", {}).kind, "cloudflare", "CF 403 → cloudflare");
+
+  console.log("[unit] 上游错误信息拆壳");
+  {
+    const { classifyFailure } = await import("../server/pool/exhaustion.ts");
+
+    const f1 = classifyFailure(400, JSON.stringify({ detail: "Unsupported parameter: temperature" }), {});
+    eq(f1.kind, "client", "400 + detail → client");
+    eq(f1.message, "Unsupported parameter: temperature", "FastAPI 的 detail 直接当人话");
+    ok(!f1.message.includes("{"), "不再把 JSON 外壳甩给用户");
+
+    const f2 = classifyFailure(400, JSON.stringify({ error: { message: JSON.stringify({ detail: "Stream must be set to true" }) } }), {});
+    eq(f2.message, "Stream must be set to true", "JSON 套 JSON 也能拆开");
+
+    const f3 = classifyFailure(429, JSON.stringify({ error: { type: "usage_limit_reached", message: "usage limit reached", resets_at: 123 } }), {});
+    eq(f3.kind, "usage_limit", "429 的常规形状不受影响");
+    eq(f3.resetsAt, 123, "resets_at 仍然解析");
+
+    const f4 = classifyFailure(400, "not json at all", {});
+    eq(f4.message, "not json at all", "非 JSON 原样截断返回");
+  }
 
   console.log("[unit] 转译与 reasoning");
   const rs = chatToResponses({
@@ -1131,6 +1200,39 @@ async function smokeTests(): Promise<void> {
   ok(sse.includes('"delta":"hello "') && sse.includes('"delta":"world"'), "SSE 文本增量透传（逐字节保真）");
   ok(r.headers.get("x-codex-turn-state") === "ts_mock_1", "透传 turn-state 头");
 
+  /* 非流式客户端（很多 SDK 默认不设 stream）+ 带了上游不认的 temperature：
+     网关要强制 stream=true、剥掉 temperature，再把 SSE 聚合成 JSON 返回 */
+  const beforeHits = mock.hits.length;
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: { ...clientHeaders, accept: "application/json" },
+    body: JSON.stringify({
+      model: "gpt-5.1-codex", temperature: 0.7, top_p: 0.9,
+      store: false, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }]
+    })
+  });
+  const aggBody = await r.json();
+  eq(r.status, 200, "非流式请求也 200（不再 400 Stream must be set to true）");
+  eq(r.headers.get("x-cgw-aggregated"), "1", "标记 x-cgw-aggregated（说明是网关聚合的）");
+  eq(aggBody.object, "response", "返回的是标准 response 对象");
+  eq(aggBody.output?.[0]?.content?.[0]?.text, "hello world", "聚合出来的文本正确");
+  eq(aggBody.usage?.input_tokens, 100, "聚合带上 usage");
+
+  const aggHit = mock.hits.slice(beforeHits).find((h2: any) => String(h2.path).endsWith("/responses"));
+  const aggSent = JSON.parse(String(aggHit?.body ?? "{}"));
+  eq(aggSent.stream, true, "发给上游时 stream 被强制成 true");
+  ok(!("temperature" in aggSent), "temperature 被剥掉（否则上游 400 Unsupported parameter）");
+  ok(!("top_p" in aggSent), "top_p 同样被剥掉");
+
+  /* chat 入口的非流式：同样合成 chat completion JSON */
+  r = await fetch(base + "/v1/chat/completions", {
+    method: "POST", headers: { ...clientHeaders, accept: "application/json" },
+    body: JSON.stringify({ model: "gpt-5.1-codex", temperature: 0.2, messages: [{ role: "user", content: "hi" }] })
+  });
+  const chatJson = await r.json();
+  eq(r.status, 200, "chat 非流式 200");
+  eq(chatJson.object, "chat.completion", "返回 chat.completion 对象");
+  ok(String(chatJson.choices?.[0]?.message?.content ?? "").includes("hello"), "chat 内容来自聚合：" + String(chatJson.choices?.[0]?.message?.content ?? "").slice(0, 40));
+
   await new Promise((res2) => setTimeout(res2, 150));
 
   // 模型目录（codex 形状 + OpenAI 形状）
@@ -1182,8 +1284,8 @@ async function smokeTests(): Promise<void> {
   });
   const chat = await r.json();
   eq(r.status, 200, "chat 200");
-  eq(chat.choices[0].message.content, "4", "chat 文本合成（非流式走 mock 的 JSON 分支）");
-  ok(chat.usage.prompt_tokens === 11 && chat.usage.completion_tokens === 2, "chat usage 映射");
+  eq(chat.choices[0].message.content, "hello world", "chat 文本合成（上游流式 → 网关聚合成 chat JSON）");
+  ok(chat.usage.prompt_tokens === 100 && chat.usage.completion_tokens === 12, "chat usage 映射（来自聚合后的 response.usage）");
 
   // chat completions（流式）
   r = await fetch(base + "/v1/chat/completions", {

@@ -15,6 +15,27 @@ export interface FailInfo {
   retryAfterSec: number | null;
 }
 
+/** 剥掉 message 里的 JSON 外壳（{"detail":"…"} / {"error":{"message":"…"}}），拿最里层的人话 */
+function cleanMessage(errorMessage: unknown, detail: unknown, bodyText: string): string {
+  let text = typeof errorMessage === "string" && errorMessage ? errorMessage : "";
+  if (!text && typeof detail === "string") text = detail;
+  if (!text) text = bodyText.slice(0, 400);
+
+  for (let depth = 0; depth < 3; depth++) {
+    const t = text.trim();
+    if (!t.startsWith("{")) break;
+    try {
+      const json = JSON.parse(t);
+      const inner = json?.detail ?? json?.error?.message ?? json?.message ?? null;
+      if (typeof inner !== "string" || !inner || inner === text) break;
+      text = inner;
+    } catch {
+      break;
+    }
+  }
+  return text;
+}
+
 /** 把一次上游失败归类（对齐 codex-api/src/api_bridge.rs 的分类表） */
 export function classifyFailure(status: number, bodyText: string, headers: Record<string, string | string[] | undefined>): FailInfo {
   const lh = lowerHeaders(headers as Record<string, unknown>);
@@ -24,7 +45,14 @@ export function classifyFailure(status: number, bodyText: string, headers: Recor
   const error = parsed?.error ?? parsed?.response?.error ?? null;
   const code = String(error?.code ?? "");
   const type = String(error?.type ?? "");
-  const message = String(error?.message ?? bodyText.slice(0, 400));
+  /*
+   * 上游有两种错误形状：
+   *   {"error":{"message":...}}                 ← 常规
+   *   {"detail":"Unsupported parameter: …"}     ← FastAPI 风格的 400
+   * 而且这里的 message 有时是"JSON 套 JSON"（网关自己转译时会包一层），
+   * 直接透给用户就是一串转义双引号 —— 这里统一拆成人话。
+   */
+  const message = cleanMessage(error?.message, parsed?.detail, bodyText);
   const resetsAt = Number(error?.resets_at ?? 0) || null;
   const windowMin = Number(error?.limit_window_minutes ?? 0) || null;
   const planType = error?.plan_type ? String(error.plan_type) : null;

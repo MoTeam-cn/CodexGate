@@ -279,5 +279,6 @@ export const zh: Record<string, string> = {
   "settings.synced": "已同步",
   "settings.revert": "还原",
   "settings.overrides": "面板覆盖 {n} 项（{list}）",
-  "settings.overrideHint": "面板改的值会落库并回写 config.yaml，优先级高于文件"
+  "settings.overrideHint": "面板改的值会落库并回写 config.yaml，优先级高于文件",
+  "common.copyManual": "复制被浏览器拦住了：下面框里已全选，按 Ctrl+C 复制"
 };

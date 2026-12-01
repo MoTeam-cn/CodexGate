@@ -9,6 +9,8 @@ import { responsesUrlForBase } from "../oauth.ts";
 import { rawHeaderPairs, nowSec, truncate, headerValue } from "../utils.ts";
 import { classifyFailure } from "../pool/exhaustion.ts";
 import { chatToResponses } from "../translate/chat-to-responses.ts";
+import { collectResponseSse } from "../translate/collect.ts";
+import { stripUnsupported } from "../upstream/normalize.ts";
 import { translateFrame, responseToChat, newState } from "../translate/responses-to-chat.ts";
 import { ModelAudit, modelVerdict, usageFromResponseBody } from "../audit/model-audit.ts";
 import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
@@ -49,7 +51,14 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     apiKeyId: key?.id ?? 0
   });
 
+  const clientWantsStream = chatReq.stream === true;
   const rsBody = chatToResponses(chatReq, { defaultModel: fallbackModel });
+  /* 上游只支持流式，且不认 temperature/top_p 这类采样参数：统一剥掉再发 */
+  const strippedParams = stripUnsupported(rsBody);
+  if (rsBody.stream === true && !rsBody.stream_options) {
+    rsBody.stream_options = { reasoning_summary_delivery: "sequential_cutoff" };
+  }
+  if (strippedParams.dropped.length) log.warn("chat 请求剥掉了上游不支持的参数：" + strippedParams.dropped.join(","));
   const pick = scheduler.pick({ sessionKey: sessionKey.key, kind: sessionKey.kind, exclude: new Set(), keyMode: key?.reasoningConflict ?? null, model });
   if (!pick.account) {
     sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
@@ -115,12 +124,11 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     return;
   }
 
-  if (rsBody.stream !== true) {
-    const buf = await readDecoded(upstream.stream, upstream.headers, 32 * 1024 * 1024);
-    let parsed: any = null;
-    try { parsed = JSON.parse(buf.toString("utf8")); } catch { /* fallthrough */ }
+  if (!clientWantsStream) {
+    const collected = await collectResponseSse(upstream.stream, upstream.headers);
+    const parsed = collected.response;
     if (!parsed) {
-      sendError(res, { status: 502, code: "invalid_upstream_response", type: "server_error", requestId: reqId, message: "上游返回了无法解析的响应" });
+      sendError(res, { status: 502, code: "invalid_upstream_response", type: "server_error", requestId: reqId, message: "上游没有返回完整响应：" + (collected.error ?? "未知") });
       return;
     }
     const audit = new ModelAudit();

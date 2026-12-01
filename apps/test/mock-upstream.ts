@@ -146,14 +146,18 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
         let body: any = {};
         try { body = JSON.parse(raw); } catch { /* ignore */ }
         const servedModel = options.downgradeTo ?? String(body.model ?? "gpt-5.1-codex");
-        if (body.stream === false) {
-          res.writeHead(200, { "content-type": "application/json", "x-codex-window-id": "w1" });
-          res.end(JSON.stringify({
-            id: "resp_mock_1", object: "response", model: servedModel, status: "completed",
-            output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "4" }] }],
-            usage: { input_tokens: 11, input_tokens_details: { cached_tokens: 3, cache_write_tokens: 0 }, output_tokens: 2, output_tokens_details: { reasoning_tokens: 1 }, total_tokens: 13 }
-          }));
+        /* 真上游行为：非流式一律 400；外加拒绝 sampling 参数，用来验证网关会剥掉它们 */
+        if (body.stream !== true) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ detail: "Stream must be set to true" }));
           return;
+        }
+        for (const bad of ["temperature", "top_p"]) {
+          if (bad in body) {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ detail: "Unsupported parameter: " + bad }));
+            return;
+          }
         }
         res.writeHead(200, {
           "content-type": "text/event-stream",
@@ -171,7 +175,17 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
           {
             type: "response.completed",
             response: {
-              id: "resp_mock_1", model: servedModel, status: "completed",
+              id: "resp_mock_1",
+              object: "response",
+              created_at: Math.floor(Date.now() / 1000),
+              model: servedModel,
+              status: "completed",
+              output: [
+                {
+                  type: "message", role: "assistant",
+                  content: [{ type: "output_text", text: "hello world", annotations: [] }]
+                }
+              ],
               usage: {
                 input_tokens: 100, input_tokens_details: { cached_tokens: 40, cache_write_tokens: 10 },
                 output_tokens: 12, output_tokens_details: { reasoning_tokens: 5 }, total_tokens: 112

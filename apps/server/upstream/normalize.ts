@@ -69,8 +69,15 @@ const BODY_ALLOW = new Set([
   "model", "stream", "service_tier", "input", "tools", "tool_choice", "parallel_tool_calls",
   "reasoning", "store", "stream_options", "include", "prompt_cache_key", "prompt_cache_options",
   "text", "client_metadata", "access_programs", "request_country",
-  "instructions", "max_output_tokens", "temperature", "top_p", "truncation"
+  "instructions", "max_output_tokens", "truncation"
 ]);
+
+/**
+ * 上游明确不接受的采样参数（实测："Unsupported parameter: temperature"）。
+ * 这些在 Responses 协议里本来就不该出现 —— codex CLI 从不发它们。
+ * 与其让上游 400，不如在这里剥掉并在日志里记一笔。
+ */
+const UPSTREAM_REJECTED = ["temperature", "top_p", "top_k", "logit_bias", "presence_penalty", "frequency_penalty", "stop", "seed", "user", "n"];
 
 /** 只属于 chat/completions 的字段：出现在 Responses 请求里就是"协议转译器"的痕迹 */
 const CHAT_ONLY = [
@@ -78,6 +85,21 @@ const CHAT_ONLY = [
   "presence_penalty", "frequency_penalty", "stop", "user", "seed", "response_format",
   "logit_bias", "max_tokens", "max_completion_tokens", "stream_options.include_usage"
 ];
+
+/**
+ * 只做"上游会 400 的东西别发过去"这件事：剥掉采样参数 + 强制 stream=true。
+ * chat 转译路径不走完整 normalizeBody（它有自己的形状要求），但这两个必须做。
+ */
+export function stripUnsupported(body: any): { body: any; changed: string[]; dropped: string[] } {
+  const changed: string[] = [];
+  const dropped: string[] = [];
+  const out = body;
+  for (const k of UPSTREAM_REJECTED) {
+    if (k in out) { delete out[k]; dropped.push(k); }
+  }
+  if (out.stream !== true) { out.stream = true; changed.push("stream=true"); }
+  return { body: out, changed, dropped };
+}
 
 export interface NormalizeBodyResult {
   body: any;
@@ -102,6 +124,11 @@ export function normalizeBody(input: any, opts: { mode: "canonical" | "off"; has
   for (const k of Object.keys(body)) {
     if (!BODY_ALLOW.has(k)) { delete body[k]; droppedKeys.push(k); }
   }
+  for (const k of UPSTREAM_REJECTED) {
+    if (k in body) { delete body[k]; droppedKeys.push(k); }
+  }
+  /* 上游只支持流式：非流式请求一律按流式发出去，回来再自己合成 JSON */
+  if (body.stream !== true) { body.stream = true; changed.push("stream=true"); }
   for (const pathKey of CHAT_ONLY) {
     if (pathKey.includes(".")) continue;
     if (pathKey in body) { delete body[pathKey]; droppedKeys.push(pathKey); }

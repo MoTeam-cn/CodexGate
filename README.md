@@ -13,6 +13,18 @@
 - **更新检查**：面板直接问 GitHub Releases 拿最新版本，跟后端版本比；结果在浏览器缓存 6 小时
 - **依赖**：单进程 + SQLite，不需要 Redis，也不需要 Docker
 
+## 兼容性处理（客户端少踩坑）
+
+上游（codex backend）有两个硬限制，网关替你抹平：
+
+| 上游限制 | 网关行为 |
+|---|---|
+| 只接受 `stream: true`，非流式直接 400 `Stream must be set to true` | 一律按流式发上游，客户端要 JSON 就把 SSE 聚合成完整 `response` 返回（响应头带 `x-cgw-aggregated: 1`） |
+| 不认 `temperature` / `top_p` 等采样参数（400 `Unsupported parameter`） | 转发前剥掉（`temperature` `top_p` `top_k` `logit_bias` `presence_penalty` `frequency_penalty` `stop` `seed` `user` `n`），请求日志里记 `drop:temperature` |
+
+`/v1/chat/completions` 同样支持非流式：内部照样走流式，回来再合成 `chat.completion`。
+上游报错里如果是 `{"detail":"…"}` 这种形状，会拆掉 JSON 外壳直接给人话。
+
 ## 令牌自动刷新
 
 订阅账号的 access_token 由**服务端自己维持**，不用你管：

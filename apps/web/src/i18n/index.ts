@@ -1,16 +1,18 @@
-import { computed, ref } from "vue";
+import { computed } from "vue";
+import { createI18n } from "vue-i18n";
 import { en } from "./en.ts";
 import { zh } from "./zh.ts";
 
 /**
- * i18n：手写的极简实现（不引 vue-i18n，面板就两个语言，没必要多 40KB）。
+ * 多语言：vue-i18n 驱动（composition 模式，不用 legacy API）。
  *
- * 用法：
  *   const { t, locale, setLocale } = useI18n();
- *   t("account.col.token")            → 按当前语言取文案
+ *   t("account.col.token")            → 当前语言
  *   t("common.deleted", { n: 3 })     → 支持 {n} 占位
  *
- * 缺词策略：当前语言没有的键回落到中文，中文也没有就原样输出键名（开发时一眼能看见漏了）。
+ * 中文是基准语言：英文缺词时 vue-i18n 自动 fallback 到 zh；
+ * 两边都缺则原样返回键名（开发期一眼能看出漏了）。
+ * 非组件环境（labels.ts / ui.ts / composables）直接用导出的 t()，走的是 global scope。
  */
 export type Locale = "zh" | "en";
 
@@ -25,16 +27,25 @@ function detect(): Locale {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === "zh" || saved === "en") return saved;
-    /* 没存过就看浏览器：中文环境用中文，其它英文 */
     return String(navigator.language ?? "").toLowerCase().startsWith("zh") ? "zh" : "en";
   } catch {
     return "zh";
   }
 }
 
-export const locale = ref<Locale>(detect());
+export const i18n = createI18n({
+  legacy: false,
+  globalInjection: true,
+  locale: detect(),
+  fallbackLocale: "zh",
+  messages: { zh, en },
+  /* 缺词就回落到中文，别在控制台刷警告（测试里会强制两边键一致） */
+  missingWarn: false,
+  fallbackWarn: false
+});
 
-const DICTS: Record<Locale, Record<string, string>> = { zh, en };
+/** 当前语言（i18n.global.locale 本身就是 ref，直接透出去给模板/计算属性用） */
+export const locale = i18n.global.locale as unknown as { value: Locale };
 
 export function setLocale(next: Locale): void {
   locale.value = next;
@@ -43,29 +54,32 @@ export function setLocale(next: Locale): void {
   } catch {
     /* 隐私模式就算了 */
   }
+  syncHtmlLang();
+}
+
+function syncHtmlLang(): void {
   try {
-    document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
+    document.documentElement.lang = locale.value === "zh" ? "zh-CN" : "en";
   } catch {
     /* 非浏览器环境 */
   }
 }
 
-/** 取文案；带 {name} 占位替换 */
+/**
+ * 非组件用的翻译函数。
+ * 注意它读的是 i18n.global.locale，所以在 computed / 渲染函数里调用依然能跟着语言变。
+ */
 export function t(key: string, params?: Record<string, string | number>): string {
-  const dict = DICTS[locale.value] ?? zh;
-  let text = dict[key] ?? zh[key];
-  if (text === undefined) return key;
-  if (params) {
-    for (const [k, v] of Object.entries(params)) text = text.split("{" + k + "}").join(String(v));
-  }
-  return text;
+  return params ? i18n.global.t(key, params) : i18n.global.t(key);
 }
 
 export function hasKey(key: string): boolean {
   return key in zh;
 }
 
-/** 某个语言的覆盖率（面板「关于」里显示，也方便自己知道还差多少） */
+const DICTS: Record<Locale, Record<string, string>> = { zh, en };
+
+/** 某语言覆盖率（设置页「关于」里可以显示，也方便知道还差多少） */
 export function coverage(l: Locale): { done: number; total: number; pct: number } {
   const all = Object.keys(zh);
   const dict = DICTS[l];
@@ -83,9 +97,4 @@ export function useI18n() {
   };
 }
 
-/* 首次运行把 <html lang> 对齐，避免屏幕阅读器和浏览器翻译插件认错语言 */
-try {
-  document.documentElement.lang = locale.value === "zh" ? "zh-CN" : "en";
-} catch {
-  /* ignore */
-}
+syncHtmlLang();
