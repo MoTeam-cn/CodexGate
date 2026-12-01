@@ -9,8 +9,53 @@ import { call, fmtTime, models as modelsApi, type KeyRow, type ModelInfo } from 
 import { oneLine, tip, tipPanel } from "@/components/ui/tooltip.ts";
 import { useIsMobile } from "@/useMedia";
 import { ask, copyText, errText, toast } from "@/ui";
+import { useI18n } from "@/i18n/index.ts";
+
+/** 网关开放的接口（和 key.protocols 取值一一对应） */
+const PROTOCOLS = ["responses", "chat", "images", "models", "usage"] as const;
+
+function protocolLabel(p: string): string {
+  if (p === "responses") return "Responses";
+  if (p === "chat") return "Chat";
+  if (p === "images") return "Images";
+  if (p === "models") return "Models";
+  if (p === "usage") return "Usage";
+  return p;
+}
+
+/** 勾选框是数组项：true 就加，false 就去掉 */
+/** 正在编辑接口白名单的 Key（null = 弹窗关闭） */
+const editing = ref<KeyRow | null>(null);
+const editingProtocols = ref<string[]>([]);
+
+function openProtocols(row: KeyRow): void {
+  editing.value = row;
+  editingProtocols.value = [...(row.protocols ?? [])];
+}
+
+async function saveProtocols(): Promise<void> {
+  const row = editing.value;
+  if (!row) return;
+  await busy.run("key.protocols", async () => {
+    try {
+      await call("key.update", { id: row.id, protocols: editingProtocols.value });
+      toast.success(t("settings.saved"));
+      editing.value = null;
+      await load(true);
+    } catch (e) {
+      toast.error(errText(e));
+    }
+  });
+}
+
+function toggleProtocol(list: string[], p: string, on: boolean): void {
+  const idx = list.indexOf(p);
+  if (on && idx < 0) list.push(p);
+  if (!on && idx >= 0) list.splice(idx, 1);
+}
 
 const isMobile = useIsMobile();
+const { t } = useI18n();
 const rows = ref<KeyRow[]>([]);
 const poolModels = ref<ModelInfo[]>([]);
 const loading = ref(true);
@@ -23,6 +68,8 @@ const form = ref({
   name: "default",
   /** 白名单：从号池支持的模型里多选，留空 = 全部 */
   modelAllow: [] as string[],
+  /** 接口白名单：留空 = 全部接口都允许 */
+  protocols: [] as string[],
   useCodexFingerprint: true,
   rpm: 0,
   dailyTokens: 0
@@ -74,6 +121,7 @@ async function create(): Promise<void> {
         name: form.value.name,
         useCodexFingerprint: form.value.useCodexFingerprint,
         modelAllow: form.value.modelAllow,
+        protocols: form.value.protocols,
         rpm: form.value.rpm,
         dailyTokens: form.value.dailyTokens
       });
@@ -133,12 +181,21 @@ const columns: DataTableColumns<KeyRow> = [
       );
     }
   },
+  {
+    title: "接口白名单", key: "protocols", minWidth: 150,
+    render: (r) => {
+      const list = r.protocols ?? [];
+      if (!list.length) return h("span", { class: "dim" }, "全部接口");
+      return oneLine(...list.map((p) => h(NTag, { size: "tiny", bordered: false, type: "info" }, { default: () => protocolLabel(p) })));
+    }
+  },
   { title: "限速", key: "rpm", width: 84, render: (r) => (r.rpm ? r.rpm + "/min" : "-") },
   { title: "最近使用", key: "lastUsedAt", width: 150, render: (r) => fmtTime(r.lastUsedAt) },
   {
-    title: "操作", key: "ops", width: 140,
+    title: "操作", key: "ops", width: 230,
     render: (r) => h(NSpace, { size: 4, wrap: false }, {
       default: () => [
+        h(NButton, { size: "tiny", quaternary: true, onClick: () => openProtocols(r) }, { default: () => t("keys.editProtocols") }),
         h(NButton, { size: "tiny", onClick: () => update(r.id, r.enabled ? "disable" : "enable", r.enabled ? "已停用" : "已启用") },
           { default: () => (r.enabled ? "停用" : "启用") }),
         h(NButton, { size: "tiny", type: "error", ghost: true, onClick: () => remove(r) }, { default: () => "删除" })
@@ -186,6 +243,19 @@ onMounted(() => { void load(); void loadModels(); });
                   <n-button size="tiny" quaternary :disabled="!form.modelAllow.length" @click="form.modelAllow = []">清空</n-button>
                 </span>
               </div>
+            </n-space>
+          </n-form-item>
+
+          <n-form-item :label="t('keys.protocols')">
+            <n-space vertical :size="4" style="width: 100%">
+              <n-space :size="12" style="flex-wrap: wrap">
+                <n-checkbox
+                  v-for="p in PROTOCOLS" :key="p"
+                  :checked="form.protocols.includes(p)"
+                  @update:checked="(on: boolean) => toggleProtocol(form.protocols, p, on)"
+                >{{ protocolLabel(p) }}</n-checkbox>
+              </n-space>
+              <span class="dim" style="font-size: 12px">{{ t("keys.protocolsHint") }}</span>
             </n-space>
           </n-form-item>
 

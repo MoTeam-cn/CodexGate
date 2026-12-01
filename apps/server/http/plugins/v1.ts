@@ -32,7 +32,7 @@ function unauthorized(res: ServerResponse, reason = "invalid_api_key"): void {
 export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V1Options) {
   const ctx = opts.ctx;
 
-  const gate = (res: ServerResponse, req: IncomingMessage) => {
+  const gate = (res: ServerResponse, req: IncomingMessage, protocol?: string) => {
     if (ctx.egressBlocked) {
       sendError(res, {
         status: 503, code: "egress_blocked", type: "server_error",
@@ -42,12 +42,23 @@ export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V
     }
     const result = authenticate(ctx.db, ctx.cfg, req);
     if (!result.state) { unauthorized(res, result.reason); return null; }
+
+    /* Key 级接口白名单：空 = 全开；填了就只能调列出来的那些 */
+    const allowed = result.state.apiKey?.protocols ?? [];
+    if (protocol && allowed.length && !allowed.includes(protocol)) {
+      sendError(res, {
+        status: 403, code: "endpoint_not_allowed", type: "permission_error",
+        message: "这个 Key 不允许调用 /v1/" + (protocol === "chat" ? "chat/completions" : protocol) +
+          "（当前白名单：" + allowed.join(", ") + "），请在面板「密钥」里调整"
+      });
+      return null;
+    }
     return result.state;
   };
 
   f.post("/v1/responses", {
     onRequest: raw(async (req, res) => {
-      const state = gate(res, req);
+      const state = gate(res, req, "responses");
       if (!state) return;
       await handleResponses(ctx, req, res, state);
     })
@@ -55,7 +66,7 @@ export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V
 
   f.post("/v1/chat/completions", {
     onRequest: raw(async (req, res) => {
-      const state = gate(res, req);
+      const state = gate(res, req, "chat");
       if (!state) return;
       await handleChat(ctx, req, res, state);
     })
@@ -63,7 +74,7 @@ export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V
 
   f.post("/v1/images/generations", {
     onRequest: raw(async (req, res) => {
-      const state = gate(res, req);
+      const state = gate(res, req, "images");
       if (!state) return;
       await handleImages(ctx, req, res, state, "generations");
     })
@@ -71,7 +82,7 @@ export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V
 
   f.post("/v1/images/edits", {
     onRequest: raw(async (req, res) => {
-      const state = gate(res, req);
+      const state = gate(res, req, "images");
       if (!state) return;
       await handleImages(ctx, req, res, state, "edits");
     })
@@ -79,14 +90,14 @@ export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V
 
   f.get("/v1/models", {
     onRequest: raw(async (req, res) => {
-      if (!gate(res, req)) return;
+      if (!gate(res, req, "models")) return;
       await handleModels(ctx, req, res);
     })
   }, async () => {});
 
   f.get("/v1/models/*", {
     onRequest: raw(async (req, res) => {
-      if (!gate(res, req)) return;
+      if (!gate(res, req, "models")) return;
       await handleModels(ctx, req, res);
     })
   }, async () => {});

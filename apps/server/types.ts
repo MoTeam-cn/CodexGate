@@ -75,6 +75,8 @@ export interface Config {
   probeEnabled: boolean;
   probeIntervalSec: number;
 
+  /** 非流式请求策略：reject（默认，直接 400）/ aggregate（网关聚合成 JSON） */
+  streamPolicy: "reject" | "aggregate";
   tokenAutoRefresh: boolean;
   tokenRefreshIntervalSec: number;
   tokenRefreshLeadSec: number;
@@ -121,6 +123,8 @@ export interface Account {
   usageNorm: string | null;
   usageError: string | null;
   fingerprintSeed: string | null;
+  /** 这个账号承接哪些接口（空 = 全开） */
+  protocols: string[];
   createdAt: number;
   updatedAt: number;
   lastRefresh: number;
@@ -138,6 +142,8 @@ export interface ApiKey {
   useCodexFingerprint: boolean;
   reasoningConflict: ReasoningConflict | null;
   modelAllow: string[];
+  /** 这个 Key 能调哪些接口（空 = 全开） */
+  protocols: string[];
   rpm: number;
   dailyTokens: number;
   passthroughKey: string | null;

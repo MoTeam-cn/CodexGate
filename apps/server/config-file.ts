@@ -19,7 +19,7 @@ export const HOT_KEYS = [
   "bodyNormalize", "egressBlockLoc", "ipCheckMode",
   "probeEnabled", "probeIntervalSec",
   "sessionStickyTtlSec", "upstreamTimeoutMs",
-  "tokenAutoRefresh", "tokenRefreshIntervalSec", "tokenRefreshLeadSec"
+  "tokenAutoRefresh", "tokenRefreshIntervalSec", "tokenRefreshLeadSec", "streamPolicy"
 ] as const;
 
 export const RESTART_KEYS = [
@@ -54,6 +54,7 @@ const KEY_TO_ENV: Record<string, string> = {
   updateRepo: "UPDATE_REPO", updateApiBase: "UPDATE_API_BASE",
   updateUseProxy: "UPDATE_USE_PROXY", updateCacheSec: "UPDATE_CACHE_SEC",
   tokenAutoRefresh: "TOKEN_AUTO_REFRESH", tokenRefreshIntervalSec: "TOKEN_REFRESH_INTERVAL_SEC",
+  streamPolicy: "STREAM_POLICY",
   tokenRefreshLeadSec: "TOKEN_REFRESH_LEAD_SEC",
   modelAuditMode: "MODEL_AUDIT_MODE", modelAuditAlertPct: "MODEL_AUDIT_ALERT_PCT",
   engineSignals: "ENGINE_FINGERPRINT_SIGNALS", probeEnabled: "PROBE_ENABLED", probeIntervalSec: "PROBE_INTERVAL_SEC",
@@ -158,6 +159,7 @@ hot:
   tokenAutoRefresh: ${cfg.tokenAutoRefresh}
   tokenRefreshIntervalSec: ${cfg.tokenRefreshIntervalSec}
   tokenRefreshLeadSec: ${cfg.tokenRefreshLeadSec}
+  streamPolicy: "${cfg.streamPolicy}"
   modelAuditMode: "${cfg.modelAuditMode}"        # log | block | off
   modelAuditAlertPct: ${cfg.modelAuditAlertPct}
   egressBlockLoc: [${cfg.egressBlockLoc.map((x) => '"' + x + '"').join(", ")}]

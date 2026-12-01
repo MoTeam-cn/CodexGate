@@ -24,6 +24,13 @@ export interface PickResult {
   reason: string;
 }
 
+/** 账号的协议白名单：空数组 = 什么都能干 */
+export function accountAllowsProtocol(a: Account, protocol?: string): boolean {
+  if (!protocol) return true;
+  const list = a.protocols ?? [];
+  return list.length === 0 || list.includes(protocol);
+}
+
 /** 号池调度：Key 绑定 → 会话粘性 → 加权轮询；粘性断裂按 reasoningConflict 处理 */
 export class Scheduler {
   private db: Db;
@@ -38,7 +45,7 @@ export class Scheduler {
     return keyMode ?? this.cfg.reasoningConflict;
   }
 
-  pick(input: { sessionKey: string; kind: string; exclude: Set<number>; keyMode: ReasoningConflict | null; model: string }): PickResult {
+  pick(input: { sessionKey: string; kind: string; exclude: Set<number>; keyMode: ReasoningConflict | null; model: string; protocol?: string }): PickResult {
     let switched: number | null = null;
     if (this.cfg.reasoningConflict !== "off" && input.sessionKey) {
       const b = getBinding(this.db, input.sessionKey);
@@ -58,7 +65,7 @@ export class Scheduler {
       }
     }
 
-    const account = this.pickRoundRobin(input.exclude, input.model);
+    const account = this.pickRoundRobin(input.exclude, input.model, input.protocol);
     if (!account) return { account: null, outcome: "new", boundAccountId: null, switchedFrom: null, reason: "no healthy account" };
     if (input.sessionKey && this.conflictMode(input.keyMode) !== "off") {
       bind(this.db, input.sessionKey, account.id, input.kind, this.cfg.sessionStickyTtlSec, "scheduler");
@@ -66,9 +73,11 @@ export class Scheduler {
     return { account, outcome: "new", boundAccountId: null, switchedFrom: switched, reason: "round_robin" };
   }
 
-  private pickRoundRobin(exclude: Set<number>, model: string): Account | null {
+  private pickRoundRobin(exclude: Set<number>, model: string, protocol?: string): Account | null {
     const now = nowSec();
-    const healthy = listAccounts(this.db).filter((a) => isHealthy(a, now) && !exclude.has(a.id));
+    const healthy = listAccounts(this.db).filter(
+      (a) => isHealthy(a, now) && !exclude.has(a.id) && accountAllowsProtocol(a, protocol)
+    );
     if (!healthy.length) return null;
     const foreign = isForeignModelForCodex(model);
     const candidates = foreign ? healthy.filter((a) => a.authMode === "api_key") : healthy;

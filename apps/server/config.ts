@@ -115,6 +115,8 @@ export function loadConfig(env: Env): Config {
     probeEnabled: bool(env.PROBE_ENABLED, false),
     probeIntervalSec: Math.max(60, num(env.PROBE_INTERVAL_SEC, 300)),
 
+    /* 非流式请求怎么处理：reject=直接拒（本网关是 codex 版，只认流式）/ aggregate=网关聚合 */
+    streamPolicy: String(env.STREAM_POLICY ?? "reject").toLowerCase() === "aggregate" ? "aggregate" : "reject",
     tokenAutoRefresh: String(env.TOKEN_AUTO_REFRESH ?? "on").toLowerCase() !== "off",
     tokenRefreshIntervalSec: Math.max(15, num(env.TOKEN_REFRESH_INTERVAL_SEC, 60)),
     tokenRefreshLeadSec: Math.max(60, num(env.TOKEN_REFRESH_LEAD_SEC, 300)),

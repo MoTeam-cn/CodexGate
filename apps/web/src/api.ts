@@ -193,6 +193,8 @@ export interface AccountRow {
   lastRefresh?: number;
   /** 令牌健康：状态 / 过期时间 / 剩余秒数 / 能否刷新 */
   token?: TokenInfo | null;
+  /** 账号级接口白名单（空 = 全部接口） */
+  protocols?: string[];
   hasAccessToken: boolean;
   hasRefreshToken: boolean;
   hasApiKey: boolean;
@@ -239,6 +241,8 @@ export interface KeyRow {
   useCodexFingerprint: boolean;
   reasoningConflict: string | null;
   modelAllow: string[];
+  /** 接口白名单（空 = 全部接口） */
+  protocols: string[];
   rpm: number;
   dailyTokens: number;
   createdAt: number;

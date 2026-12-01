@@ -280,5 +280,16 @@ export const en: Record<string, string> = {
   "settings.revert": "Revert",
   "settings.overrides": "Panel overrides {n} key(s) ({list})",
   "settings.overrideHint": "Panel changes are stored in the DB and written back to config.yaml, overriding the file",
-  "common.copyManual": "Copy was blocked by the browser — the text below is selected, press Ctrl+C"
+  "common.copyManual": "Copy was blocked by the browser — the text below is selected, press Ctrl+C",
+  "keys.protocols": "Allowed endpoints (empty = all)",
+  "keys.protocolsHint": "Tick only Responses for pure Codex usage; add Chat for clients that speak chat/completions.",
+  "keys.editProtocols": "Endpoint allowlist",
+  "keys.col.protocols": "Endpoints",
+  "account.protocols": "Endpoint allowlist",
+  "account.protocolsAll": "All endpoints",
+  "settings.compat": "Compatibility (stream policy)",
+  "settings.streamPolicy": "Non-stream requests",
+  "settings.streamPolicyReject": "Reject (recommended, Codex-only)",
+  "settings.streamPolicyAggregate": "Aggregate into JSON",
+  "settings.streamPolicyHint": "The upstream is stream-only. reject: clients must send stream:true, otherwise a 400 explains what to do. aggregate: the gateway streams upstream and assembles the SSE into JSON (works for legacy clients, no real incremental output)."
 };

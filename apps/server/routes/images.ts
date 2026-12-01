@@ -56,7 +56,7 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
 
   const exclude = new Set<number>();
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const pick = scheduler.pick({ sessionKey: "", kind: "none", exclude, keyMode: key?.reasoningConflict ?? null, model });
+    const pick = scheduler.pick({ sessionKey: "", kind: "none", exclude, keyMode: key?.reasoningConflict ?? null, model, protocol: "images" });
     if (!pick.account) {
       sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
       return;

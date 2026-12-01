@@ -8,6 +8,7 @@ import NetworkSection from "@/components/settings/NetworkSection.vue";
 import RestartSection from "@/components/settings/RestartSection.vue";
 import SecuritySection from "@/components/settings/SecuritySection.vue";
 import TokenSection from "@/components/settings/TokenSection.vue";
+import CompatSection from "@/components/settings/CompatSection.vue";
 import { useSettings } from "@/composables/useSettings";
 import { copyText } from "@/ui";
 import { useI18n } from "@/i18n/index.ts";
@@ -63,6 +64,11 @@ const { t } = useI18n();
         <n-collapse-item :title="t('settings.token')" name="token">
           <template #header-extra><n-tag size="tiny" :bordered="false">hot</n-tag></template>
           <TokenSection :hot="hot" :on-touch="touch" />
+        </n-collapse-item>
+
+        <n-collapse-item :title="t('settings.compat')" name="compat">
+          <template #header-extra><n-tag size="tiny" :bordered="false">hot</n-tag></template>
+          <CompatSection :hot="hot" :on-touch="touch" />
         </n-collapse-item>
 
         <n-collapse-item :title="t('settings.model')" name="model">

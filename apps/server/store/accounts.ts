@@ -11,7 +11,8 @@ interface Row {
   secondary_used: number | null; secondary_window_min: number | null; secondary_reset_at: number | null;
   credits_balance: string | null; credits_unlimited: number | null;
   usage_checked_at: number | null; usage_raw: string | null; usage_error: string | null;
-  fingerprint_seed: string | null; created_at: number; updated_at: number; last_refresh: number;
+  fingerprint_seed: string | null; protocols: string | null;
+  created_at: number; updated_at: number; last_refresh: number;
   last_error: string | null; last_error_at: number | null; inflight: number;
 }
 
@@ -27,6 +28,7 @@ export function rowToAccount(r: Row): Account {
     creditsBalance: r.credits_balance, creditsUnlimited: r.credits_unlimited === null ? null : r.credits_unlimited === 1,
     usageCheckedAt: r.usage_checked_at, usageRaw: r.usage_raw, usageNorm: r.usage_norm ?? null, usageError: r.usage_error,
     fingerprintSeed: r.fingerprint_seed,
+    protocols: r.protocols ? String(r.protocols).split(",").map((s) => s.trim()).filter(Boolean) : [],
     createdAt: r.created_at, updatedAt: r.updated_at, lastRefresh: r.last_refresh,
     lastError: r.last_error, lastErrorAt: r.last_error_at, inflight: r.inflight
   };
@@ -57,16 +59,17 @@ export interface NewAccount {
   idToken?: string | null;
   apiKey?: string | null;
   fingerprintSeed?: string | null;
+  protocols?: string[];
 }
 
 export function createAccount(db: Db, a: NewAccount): Account {
   const ts = nowSec();
   run(db,
-    `INSERT INTO accounts (name, email, plan_type, account_id, auth_mode, access_token, refresh_token, id_token, api_key, status, weight, fingerprint_seed, created_at, updated_at, last_refresh)
-     VALUES (?,?,?,?,?,?,?,?,?, 'active', 1, ?, ?, ?, ?)`,
+    `INSERT INTO accounts (name, email, plan_type, account_id, auth_mode, access_token, refresh_token, id_token, api_key, status, weight, fingerprint_seed, protocols, created_at, updated_at, last_refresh)
+     VALUES (?,?,?,?,?,?,?,?,?, 'active', 1, ?, ?, ?, ?, ?)`,
     a.name, a.email ?? null, a.planType ?? null, a.accountId ?? null, a.authMode,
     a.accessToken ?? null, a.refreshToken ?? null, a.idToken ?? null, a.apiKey ?? null,
-    a.fingerprintSeed ?? null, ts, ts, ts);
+    a.fingerprintSeed ?? null, (a.protocols ?? []).join(","), ts, ts, ts);
   const row = get<Row>(db, "SELECT * FROM accounts ORDER BY id DESC LIMIT 1")!;
   return rowToAccount(row);
 }
@@ -98,6 +101,11 @@ export function sealAccount(db: Db, id: number, untilSec: number, reason: string
 
 export function reviveAccount(db: Db, id: number): void {
   run(db, "UPDATE accounts SET status = 'active', exhausted_until = 0, cooldown_until = 0, disabled_reason = NULL, updated_at = ? WHERE id = ?", nowSec(), id);
+}
+
+/** 账号级协议白名单（空 = 全开） */
+export function setAccountProtocols(db: Db, id: number, protocols: string[]): void {
+  run(db, "UPDATE accounts SET protocols = ?, updated_at = ? WHERE id = ?", (protocols ?? []).join(","), nowSec(), id);
 }
 
 export function setWeight(db: Db, id: number, weight: number): void {

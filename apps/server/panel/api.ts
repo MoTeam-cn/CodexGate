@@ -2,8 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readJson } from "../http/body.ts";
 import { sendJson, sendError } from "../http/respond.ts";
 import { adminAuthorized } from "../auth.ts";
-import { listAccounts, getAccount, deleteAccount, reviveAccount, setWeight, createAccount, findAccountByAccountId, updateAccountTokens } from "../store/accounts.ts";
-import { listKeys, createKey, deleteKey, setKeyEnabled } from "../store/keys.ts";
+import { listAccounts, getAccount, deleteAccount, reviveAccount, setWeight, setAccountProtocols, createAccount, findAccountByAccountId, updateAccountTokens } from "../store/accounts.ts";
+import { listKeys, createKey, deleteKey, setKeyEnabled, setKeyProtocols, splitProtocols } from "../store/keys.ts";
 import { queryRequestLogs, auditSummary, tokenSummary } from "../store/logs.ts";
 import { allSettings, setSetting } from "../store/settings.ts";
 import { listBindings, countBindings } from "../store/sticky.ts";
@@ -35,6 +35,15 @@ export interface PanelPre {
 import { VERSION } from "../version.ts";
 import { checkUpdate } from "../update/check.ts";
 import { tokenInfo } from "../pool/credentials.ts";
+
+/** 支持的接口名（白名单只认这几个，其它一律忽略掉，避免手滑写错） */
+const KNOWN_PROTOCOLS = ["responses", "chat", "images", "models", "usage"];
+
+function toProtocols(input: unknown): string[] {
+  if (input === undefined || input === null) return [];
+  const list = Array.isArray(input) ? input : splitProtocols(String(input));
+  return list.map((s) => String(s).trim()).filter((s) => KNOWN_PROTOCOLS.includes(s));
+}
 
 export async function handlePanelApi(
   ctx: AppContext,
@@ -77,6 +86,7 @@ export async function handlePanelApi(
         const list = listAccounts(db).map((a) => ({
           id: a.id, name: a.name, email: a.email, planType: a.planType, accountId: a.accountId,
           authMode: a.authMode, status: a.status, weight: a.weight, disabledReason: a.disabledReason,
+          protocols: a.protocols,
           cooldownUntil: a.cooldownUntil, exhaustedUntil: a.exhaustedUntil,
           primaryUsed: a.primaryUsed, primaryWindowMin: a.primaryWindowMin, primaryResetAt: a.primaryResetAt,
           secondaryUsed: a.secondaryUsed, secondaryWindowMin: a.secondaryWindowMin, secondaryResetAt: a.secondaryResetAt,
@@ -175,6 +185,7 @@ export async function handlePanelApi(
       case "account.update": {
         const id = Number(body.id);
         if (body.weight !== undefined) setWeight(db, id, Number(body.weight));
+        if (body.protocols !== undefined) setAccountProtocols(db, id, toProtocols(body.protocols));
         if (body.action === "revive") reviveAccount(db, id);
         if (body.action === "delete") {
           const acc = getAccount(db, id);
@@ -265,6 +276,7 @@ export async function handlePanelApi(
           useCodexFingerprint: body.useCodexFingerprint !== false,
           reasoningConflict: body.reasoningConflict || null,
           modelAllow: Array.isArray(body.modelAllow) ? body.modelAllow : String(body.modelAllow ?? "").split(",").map((s: string) => s.trim()).filter(Boolean),
+          protocols: toProtocols(body.protocols),
           rpm: Number(body.rpm ?? 0), dailyTokens: Number(body.dailyTokens ?? 0),
           passthroughKey: body.passthroughKey ? String(body.passthroughKey) : null
         });
@@ -276,6 +288,7 @@ export async function handlePanelApi(
         if (body.action === "delete") deleteKey(db, id);
         if (body.action === "enable") setKeyEnabled(db, id, true);
         if (body.action === "disable") setKeyEnabled(db, id, false);
+        if (body.protocols !== undefined) setKeyProtocols(db, id, toProtocols(body.protocols));
         sendJson(res, 200, { ok: true });
         return;
       }

@@ -6,7 +6,17 @@ interface Row {
   id: number; name: string; prefix: string; hash: string; enabled: number;
   use_codex_fingerprint: number; reasoning_conflict: string | null; model_allow: string;
   rpm: number; daily_tokens: number; passthrough_key: string | null;
-  created_at: number; last_used_at: number | null;
+  protocols: string; created_at: number; last_used_at: number | null;
+}
+
+/** "responses,chat" → ["responses","chat"]；空串 = 不限制 */
+export function splitProtocols(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  return String(raw).split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+export function joinProtocols(list: string[] | undefined): string {
+  return (list ?? []).map((s) => String(s).trim()).filter(Boolean).join(",");
 }
 
 export function rowToKey(r: Row): ApiKey {
@@ -15,6 +25,7 @@ export function rowToKey(r: Row): ApiKey {
     useCodexFingerprint: r.use_codex_fingerprint === 1,
     reasoningConflict: (r.reasoning_conflict as ReasoningConflict | null) ?? null,
     modelAllow: r.model_allow ? r.model_allow.split(",").map((s) => s.trim()).filter(Boolean) : [],
+    protocols: splitProtocols(r.protocols),
     rpm: r.rpm, dailyTokens: r.daily_tokens, passthroughKey: r.passthrough_key,
     createdAt: r.created_at, lastUsedAt: r.last_used_at
   };
@@ -26,18 +37,18 @@ export function listKeys(db: Db): ApiKey[] {
 
 export function createKey(db: Db, input: {
   name: string; useCodexFingerprint?: boolean; reasoningConflict?: ReasoningConflict | null;
-  modelAllow?: string[]; rpm?: number; dailyTokens?: number; passthroughKey?: string | null;
+  modelAllow?: string[]; protocols?: string[]; rpm?: number; dailyTokens?: number; passthroughKey?: string | null;
 }): { key: ApiKey; plaintext: string } {
   const plaintext = "sk-cgw-" + randomToken(24);
   run(db,
-    `INSERT INTO api_keys (name, prefix, hash, enabled, use_codex_fingerprint, reasoning_conflict, model_allow, rpm, daily_tokens, passthrough_key, created_at)
-     VALUES (?,?,?,1,?,?,?,?,?,?,?)`,
+    `INSERT INTO api_keys (name, prefix, hash, enabled, use_codex_fingerprint, reasoning_conflict, model_allow, rpm, daily_tokens, passthrough_key, protocols, created_at)
+     VALUES (?,?,?,1,?,?,?,?,?,?,?,?)`,
     input.name, plaintext.slice(0, 12), sha256(plaintext),
     input.useCodexFingerprint === false ? 0 : 1,
     input.reasoningConflict ?? null,
     (input.modelAllow ?? []).join(","),
     Math.max(0, input.rpm ?? 0), Math.max(0, input.dailyTokens ?? 0),
-    input.passthroughKey ?? null, nowSec());
+    input.passthroughKey ?? null, joinProtocols(input.protocols), nowSec());
   const row = get<Row>(db, "SELECT * FROM api_keys ORDER BY id DESC LIMIT 1")!;
   return { key: rowToKey(row), plaintext };
 }
@@ -45,6 +56,11 @@ export function createKey(db: Db, input: {
 export function findKeyByPlaintext(db: Db, plaintext: string): ApiKey | null {
   const r = get<Row>(db, "SELECT * FROM api_keys WHERE hash = ?", sha256(plaintext));
   return r ? rowToKey(r) : null;
+}
+
+/** 改协议白名单（空数组 = 全开） */
+export function setKeyProtocols(db: Db, id: number, protocols: string[]): void {
+  run(db, "UPDATE api_keys SET protocols = ? WHERE id = ?", joinProtocols(protocols), id);
 }
 
 export function touchKey(db: Db, id: number): void {

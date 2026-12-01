@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   inflight INTEGER NOT NULL DEFAULT 0,
   egress_ip TEXT,
   egress_colo TEXT,
-  egress_loc TEXT
+  egress_loc TEXT,
+  protocols TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS account_models (
   account_id INTEGER PRIMARY KEY,
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   rpm INTEGER NOT NULL DEFAULT 0,
   daily_tokens INTEGER NOT NULL DEFAULT 0,
   passthrough_key TEXT,
+  protocols TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   last_used_at INTEGER
 );
@@ -168,6 +170,9 @@ export function openDb(dataDir: string): Db {
   ensureColumn(raw, "accounts", "egress_ip", "TEXT");
   ensureColumn(raw, "accounts", "egress_colo", "TEXT");
   ensureColumn(raw, "accounts", "egress_loc", "TEXT");
+  /* 协议白名单：空字符串 = 不限制；否则是逗号分隔的 responses,chat,images,models,usage */
+  ensureColumn(raw, "accounts", "protocols", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(raw, "api_keys", "protocols", "TEXT NOT NULL DEFAULT ''");
   return { raw, path: file };
 }
 

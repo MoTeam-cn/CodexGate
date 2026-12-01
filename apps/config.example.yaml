@@ -66,4 +66,5 @@ restart:
   tokenAutoRefresh: true
   tokenRefreshIntervalSec: 60
   tokenRefreshLeadSec: 300
+  streamPolicy: "reject"                         # reject=非流式直接 400（codex 版）/ aggregate=网关聚合
   usagePollSec: 900

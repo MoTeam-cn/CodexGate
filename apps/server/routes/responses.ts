@@ -60,6 +60,20 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
   /* 客户端是不是要流式：normalize 会强制 stream=true，所以这里先记下来 */
   const clientWantsStream = body.stream === true;
 
+  /*
+   * 本网关对接的是 Codex 后端 —— 它只做流式。
+   * 默认（streamPolicy=reject）直接拒绝非流式请求，把话说清楚；
+   * 想兼容老客户端就把 streamPolicy 改成 aggregate，由网关聚合成 JSON。
+   */
+  if (!clientWantsStream && cfg.streamPolicy === "reject") {
+    sendError(res, {
+      status: 400, code: "stream_required", type: "invalid_request_error", requestId: reqId,
+      message: "本网关是 Codex 版，只支持流式：请在请求体里加 \"stream\": true。"
+        + "（若客户端不会发流式，把设置里的 streamPolicy 改成 aggregate，由网关把流式响应聚合成 JSON）"
+    });
+    return;
+  }
+
   /* 请求规范化：去掉 chat 专有字段、补 codex 必带项，避免上游把这次请求看成"转译器" */
   const normalized = normalizeBody(body, { mode: cfg.bodyNormalize, hasReasoning: hasReasoningItems(body) });
   body = normalized.body;
@@ -102,7 +116,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     attempt++;
     const pick = scheduler.pick({
       sessionKey: sessionKey.key, kind: sessionKey.kind, exclude,
-      keyMode: key?.reasoningConflict ?? null, model: requestedModel
+      keyMode: key?.reasoningConflict ?? null, model: requestedModel, protocol: "responses"
     });
 
     if (!pick.account) {

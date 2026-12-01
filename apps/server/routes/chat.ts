@@ -52,6 +52,14 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   });
 
   const clientWantsStream = chatReq.stream === true;
+  if (!clientWantsStream && cfg.streamPolicy === "reject") {
+    sendError(res, {
+      status: 400, code: "stream_required", type: "invalid_request_error", requestId: reqId,
+      message: "本网关是 Codex 版，只支持流式：请在请求体里加 \"stream\": true。"
+        + "（若客户端不会发流式，把设置里的 streamPolicy 改成 aggregate，由网关把流式响应聚合成 JSON）"
+    });
+    return;
+  }
   const rsBody = chatToResponses(chatReq, { defaultModel: fallbackModel });
   /* 上游只支持流式，且不认 temperature/top_p 这类采样参数：统一剥掉再发 */
   const strippedParams = stripUnsupported(rsBody);
@@ -59,7 +67,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     rsBody.stream_options = { reasoning_summary_delivery: "sequential_cutoff" };
   }
   if (strippedParams.dropped.length) log.warn("chat 请求剥掉了上游不支持的参数：" + strippedParams.dropped.join(","));
-  const pick = scheduler.pick({ sessionKey: sessionKey.key, kind: sessionKey.kind, exclude: new Set(), keyMode: key?.reasoningConflict ?? null, model });
+  const pick = scheduler.pick({ sessionKey: sessionKey.key, kind: sessionKey.kind, exclude: new Set(), keyMode: key?.reasoningConflict ?? null, model, protocol: "chat" });
   if (!pick.account) {
     sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
     return;

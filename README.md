@@ -13,17 +13,26 @@
 - **更新检查**：面板直接问 GitHub Releases 拿最新版本，跟后端版本比；结果在浏览器缓存 6 小时
 - **依赖**：单进程 + SQLite，不需要 Redis，也不需要 Docker
 
-## 兼容性处理（客户端少踩坑）
+## 兼容性：只认流式（Codex 版）
 
-上游（codex backend）有两个硬限制，网关替你抹平：
+上游（codex backend）只做流式，网关也**不做伪装**：
 
-| 上游限制 | 网关行为 |
+| 情况 | 行为 |
 |---|---|
-| 只接受 `stream: true`，非流式直接 400 `Stream must be set to true` | 一律按流式发上游，客户端要 JSON 就把 SSE 聚合成完整 `response` 返回（响应头带 `x-cgw-aggregated: 1`） |
-| 不认 `temperature` / `top_p` 等采样参数（400 `Unsupported parameter`） | 转发前剥掉（`temperature` `top_p` `top_k` `logit_bias` `presence_penalty` `frequency_penalty` `stop` `seed` `user` `n`），请求日志里记 `drop:temperature` |
+| 客户端没带 `stream: true` | 默认直接 400 `stream_required`，message 写明"本网关是 Codex 版，请加 stream: true" |
+| 想要老客户端也能用 | 设置页「兼容性」把 `streamPolicy` 改成 `aggregate`：网关按流式发上游，再把 SSE 聚合成 JSON 返回（响应头 `x-cgw-aggregated: 1`） |
+| 客户端带了 `temperature` / `top_p` 等 | 转发前剥掉（上游会 400 `Unsupported parameter`），请求日志记 `drop:temperature` |
 
-`/v1/chat/completions` 同样支持非流式：内部照样走流式，回来再合成 `chat.completion`。
-上游报错里如果是 `{"detail":"…"}` 这种形状，会拆掉 JSON 外壳直接给人话。
+上游错误里若是 `{"detail":"…"}` 这种形状，会拆掉 JSON 外壳直接给人话。
+
+## 接口白名单（谁能调哪个接口）
+
+网关开放的接口：`responses` / `chat` / `images` / `models` / `usage`。两层白名单，都是**留空 = 全开**：
+
+- **Key 级**（面板「密钥」→ 勾选 / 行内「接口白名单」）：这个 Key 只能调列出来的接口，越权也 403 `endpoint_not_allowed`。
+  典型用法：只给 Codex CLI 的 Key 只勾 `responses`；只认 chat 的客户端另发一个只勾 `chat` 的 Key。
+- **账号级**（账号详情 → 接口白名单）：这个账号只承接哪些接口。调度时直接过滤，例如两个号为 chat 专用，
+  `responses` 请求就不会落到它们身上（没有可用号时老实回 503 `no_available_account`）。
 
 ## 令牌自动刷新
 

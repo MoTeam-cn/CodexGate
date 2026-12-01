@@ -280,5 +280,16 @@ export const zh: Record<string, string> = {
   "settings.revert": "还原",
   "settings.overrides": "面板覆盖 {n} 项（{list}）",
   "settings.overrideHint": "面板改的值会落库并回写 config.yaml，优先级高于文件",
-  "common.copyManual": "复制被浏览器拦住了：下面框里已全选，按 Ctrl+C 复制"
+  "common.copyManual": "复制被浏览器拦住了：下面框里已全选，按 Ctrl+C 复制",
+  "keys.protocols": "允许调用的接口（留空 = 全部）",
+  "keys.protocolsHint": "只勾 Responses 就是纯 codex 用法；给只认 chat 的客户端勾上 Chat 即可。",
+  "keys.editProtocols": "接口白名单",
+  "keys.col.protocols": "接口白名单",
+  "account.protocols": "接口白名单",
+  "account.protocolsAll": "全部接口",
+  "settings.compat": "兼容性（流式策略）",
+  "settings.streamPolicy": "非流式请求",
+  "settings.streamPolicyReject": "直接拒绝（推荐：codex 版）",
+  "settings.streamPolicyAggregate": "网关聚合成 JSON",
+  "settings.streamPolicyHint": "上游只支持流式。reject：客户端必须带 stream:true，否则 400 并说明；aggregate：网关替你按流式发出去再把 SSE 合成 JSON（兼容老客户端，但拿不到真正的增量）。"
 };

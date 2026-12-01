@@ -1171,6 +1171,60 @@ async function smokeTests(): Promise<void> {
   const multiRow = (keyList.keys ?? []).find((k2: any) => k2.id === multi.id);
   eq((multiRow?.modelAllow ?? []).length, 3, "Key 白名单支持多模型（3 个）");
 
+  /* 接口白名单（Key 级）：只给 chat 的 Key 打 responses 应该被拒 */
+  r = await fetch(base + "/panel/api?action=key.create", {
+    method: "POST", headers: admin,
+    body: JSON.stringify({ name: "chat-only", modelAllow: ["gpt-5.1-codex"], protocols: ["chat"] })
+  });
+  const chatOnly = await r.json();
+  ok(typeof chatOnly.key === "string", "签发只允许 chat 的 Key");
+  const chatOnlyHeaders = {
+    authorization: "Bearer " + chatOnly.key,
+    "user-agent": "codex_cli_rs/0.9.0 (Windows 11; x86_64) vscode/1.104.0",
+    originator: "codex_cli_rs", "content-type": "application/json", accept: "application/json"
+  };
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: chatOnlyHeaders, body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [] })
+  });
+  const denied = await r.json();
+  eq(r.status, 403, "白名单不含 responses → 403");
+  eq(denied.error?.code, "endpoint_not_allowed", "错误码 endpoint_not_allowed");
+  ok(String(denied.error?.message).includes("chat"), "错误里指出当前白名单有哪些");
+  r = await fetch(base + "/v1/models", { headers: { authorization: "Bearer " + chatOnly.key } });
+  eq(r.status, 403, "models 不在白名单同样被拒");
+
+  /* 放开白名单后立刻可用 */
+  r = await fetch(base + "/panel/api?action=key.update", {
+    method: "POST", headers: admin, body: JSON.stringify({ id: chatOnly.id, protocols: [] })
+  });
+  ok((await r.json()).ok === true, "把白名单清空（= 全部接口）");
+  r = await fetch(base + "/v1/models", { headers: { authorization: "Bearer " + chatOnly.key } });
+  eq(r.status, 200, "放开后 /v1/models 可以调了");
+
+  /* 账号级白名单：账号只承接 chat 时，responses 请求找不到可用号 */
+  const codexHdrs = {
+    authorization: "Bearer " + key.key,
+    "user-agent": "codex_cli_rs/0.9.0 (Windows 11; x86_64) vscode/1.104.0",
+    originator: "codex_cli_rs", "content-type": "application/json", accept: "text/event-stream"
+  };
+  r = await fetch(base + "/panel/api?action=account.update", {
+    method: "POST", headers: admin, body: JSON.stringify({ id: acc1.id, protocols: ["chat"] })
+  });
+  ok((await r.json()).ok === true, "把账号限制成只接 chat");
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: codexHdrs,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [] })
+  });
+  const noResp = await r.json();
+  eq(noResp.error?.code, "no_available_account", "没有账号愿意接 responses → 503 没有可用账号");
+  r = await fetch(base + "/panel/api?action=accounts", { headers: admin });
+  const accNow = ((await r.json()).accounts ?? []).find((a: any) => a.id === acc1.id);
+  eq(JSON.stringify(accNow?.protocols), JSON.stringify(["chat"]), "账号协议白名单已落库");
+  /* 还原，别影响后面的用例 */
+  await fetch(base + "/panel/api?action=account.update", {
+    method: "POST", headers: admin, body: JSON.stringify({ id: acc1.id, protocols: [] })
+  });
+
   const clientHeaders = {
     authorization: "Bearer " + key.key,
     "user-agent": "codex_cli_rs/0.9.0 (Windows 11; x86_64) vscode/1.104.0",
@@ -1199,6 +1253,26 @@ async function smokeTests(): Promise<void> {
   ok(sse.includes("response.completed"), "SSE 透传 completed 事件");
   ok(sse.includes('"delta":"hello "') && sse.includes('"delta":"world"'), "SSE 文本增量透传（逐字节保真）");
   ok(r.headers.get("x-codex-turn-state") === "ts_mock_1", "透传 turn-state 头");
+
+  /* 默认策略 reject：非流式请求由网关直接拒绝，并说清楚该怎么做 */
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: { ...clientHeaders, accept: "application/json" },
+    body: JSON.stringify({ model: "gpt-5.1-codex", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }] })
+  });
+  const rejectBody = await r.json();
+  eq(r.status, 400, "默认 streamPolicy=reject：非流式请求 400");
+  eq(rejectBody.error?.code, "stream_required", "错误码 stream_required");
+  ok(/stream\"?\s*:\s*true|stream:true/.test(String(rejectBody.error?.message)), "错误里写明要加 stream:true");
+
+  r = await fetch(base + "/v1/chat/completions", {
+    method: "POST", headers: { ...clientHeaders, accept: "application/json" },
+    body: JSON.stringify({ model: "gpt-5.1-codex", messages: [{ role: "user", content: "hi" }] })
+  });
+  eq(r.status, 400, "chat 入口同样拒绝非流式");
+  eq((await r.json()).error?.code, "stream_required", "chat 的错误码也是 stream_required");
+
+  /* 切成 aggregate：网关替老客户端把流聚合成 JSON（下面这些断言验证这条兼容路径） */
+  app.ctx.cfg.streamPolicy = "aggregate";
 
   /* 非流式客户端（很多 SDK 默认不设 stream）+ 带了上游不认的 temperature：
      网关要强制 stream=true、剥掉 temperature，再把 SSE 聚合成 JSON 返回 */

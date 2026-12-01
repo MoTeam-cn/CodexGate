@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { NAlert, NButton, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NModal, NSpace, NTag, NTooltip } from "naive-ui";
-import { computed } from "vue";
-import { fmtTime, type AccountRow } from "@/api";
+import { NAlert, NButton, NCheckbox, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NModal, NSpace, NTag, NTooltip } from "naive-ui";
+import { computed, ref, watch } from "vue";
+import { call, fmtTime, type AccountRow } from "@/api";
 import { authModeOf, creditsText, durationText, fmtShort, planText, resetText, statusOf, tzName } from "@/labels";
 import { useIsMobile } from "@/useMedia";
 import TipCard from "@/components/ui/TipCard.vue";
+import { useI18n } from "@/i18n/index.ts";
+import { errText, toast } from "@/ui.ts";
+
+/** 网关开放的接口（和 account.protocols 取值一一对应） */
+const PROTOCOLS = ["responses", "chat", "images", "models", "usage"] as const;
 
 /** 账号详情：额度窗口、调用开关、消费控制、重置券、模型可用性、原始响应 */
 const props = defineProps<{
@@ -16,6 +21,29 @@ const props = defineProps<{
 }>();
 
 const isMobile = useIsMobile();
+const { t } = useI18n();
+const saving = ref(false);
+
+/** 本地副本：勾选后立刻保存，避免详情弹窗和列表状态打架 */
+const protocols = ref<string[]>([]);
+watch(() => props.account?.id, () => {
+  protocols.value = [...(props.account?.protocols ?? [])];
+}, { immediate: true });
+
+async function saveProtocols(): Promise<void> {
+  const id = props.account?.id;
+  if (!id) return;
+  saving.value = true;
+  try {
+    await call("account.update", { id, protocols: protocols.value });
+    toast.success(t("settings.saved"));
+    props.onRefreshUsage?.(id);
+  } catch (e) {
+    toast.error(errText(e));
+  } finally {
+    saving.value = false;
+  }
+}
 const u = computed(() => props.account?.usage ?? null);
 const status = computed(() => statusOf(props.account?.status ?? ""));
 const credits = computed(() => creditsText(u.value, props.account?.creditsBalance));
@@ -44,6 +72,26 @@ function pctType(pct: number): "success" | "warning" | "error" {
         <n-descriptions-item label="登录方式">{{ authModeOf(account.authMode) }}</n-descriptions-item>
         <n-descriptions-item label="账号标识">
           <span class="mono" style="font-size: 11px">{{ u?.accountId ?? account.accountId ?? "—" }}</span>
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('account.protocols')" :span="isMobile ? 1 : 2">
+          <div class="stack" style="gap: 6px">
+            <div class="row" style="gap: 12px; flex-wrap: wrap">
+              <n-checkbox
+                v-for="p in PROTOCOLS" :key="p"
+                :checked="protocols.includes(p)"
+                @update:checked="(on: boolean) => {
+                  const i = protocols.indexOf(p);
+                  if (on && i < 0) protocols.push(p);
+                  if (!on && i >= 0) protocols.splice(i, 1);
+                }"
+              >{{ p === "responses" ? "Responses" : p === "chat" ? "Chat" : p === "images" ? "Images" : p === "models" ? "Models" : "Usage" }}</n-checkbox>
+              <span class="dim" style="font-size: 11px">{{ protocols.length ? "" : t("account.protocolsAll") }}</span>
+            </div>
+            <div class="row" style="gap: 8px; align-items: center">
+              <n-button size="tiny" :loading="saving" @click="saveProtocols">{{ t("common.save") }}</n-button>
+              <n-button size="tiny" quaternary @click="protocols = []">{{ t("account.protocolsAll") }}</n-button>
+            </div>
+          </div>
         </n-descriptions-item>
       </n-descriptions>
 
