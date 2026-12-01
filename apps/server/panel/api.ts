@@ -1,0 +1,350 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { readJson } from "../http/body.ts";
+import { sendJson, sendError } from "../http/respond.ts";
+import { adminAuthorized } from "../auth.ts";
+import { listAccounts, getAccount, deleteAccount, reviveAccount, setWeight, createAccount, findAccountByAccountId, updateAccountTokens } from "../store/accounts.ts";
+import { listKeys, createKey, deleteKey, setKeyEnabled } from "../store/keys.ts";
+import { queryRequestLogs, auditSummary, tokenSummary } from "../store/logs.ts";
+import { allSettings, setSetting } from "../store/settings.ts";
+import { listBindings, countBindings } from "../store/sticky.ts";
+import { refreshAccountUsage } from "../pool/usage.ts";
+import { exchangeCode, parseIdToken, revokeToken } from "../oauth.ts";
+import { checkEgress, testConnectivity } from "../net/ipcheck.ts";
+import { HOT_KEYS, RESTART_KEYS, isHotKey, coerceValue, writeHotValueToFile } from "../config-file.ts";
+import { probeResults, runProbe } from "../audit/probe.ts";
+import { probeImage } from "../audit/image-probe.ts";
+import { parseUsageSnapshot } from "../pool/usage.ts";
+import { createLogger } from "../logger.ts";
+import { nowSec, uuidv4 } from "../utils.ts";
+import type { AppContext } from "../context.ts";
+
+const EDITS: Record<string, string> = {
+  guardMode: "guardMode", injectMissing: "injectMissing", fingerprintMode: "fingerprintMode",
+  reasoningConflict: "reasoningConflict", telemetryInspect: "telemetryInspect", contextGuard: "contextGuard",
+  modelAuditMode: "modelAuditMode", imageModel: "imageModel"
+};
+
+export async function handlePanelApi(ctx: AppContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const { db, cfg } = ctx;
+  if (!adminAuthorized(db, cfg, req)) {
+    sendError(res, { status: 401, code: "panel_unauthorized", type: "authentication_error", message: "面板密钥无效（X-Admin-Token）" });
+    return;
+  }
+  const url = new URL(req.url ?? "/panel/api", "http://localhost");
+  const action = url.searchParams.get("action") ?? "";
+  const isPost = (req.method ?? "GET").toUpperCase() === "POST";
+  const body: any = isPost ? await readJson(req, 4 * 1024 * 1024).catch(() => ({})) : {};
+
+  try {
+    switch (action) {
+      case "overview": {
+        const accounts = listAccounts(db);
+        sendJson(res, 200, {
+          accounts: {
+            total: accounts.length,
+            active: accounts.filter((a) => a.status === "active").length,
+            exhausted: accounts.filter((a) => a.status === "exhausted").length,
+            error: accounts.filter((a) => a.status === "error" || a.status === "disabled").length
+          },
+          keys: listKeys(db).length,
+          sticky: countBindings(db),
+          audit: auditSummary(db, 24),
+          tokens: tokenSummary(db, 24),
+          models: { count: ctx.models.slugs().length, fetchedAt: ctx.models.fetchedAt(), stale: ctx.models.isStale() },
+          now: nowSec()
+        });
+        return;
+      }
+      case "accounts": {
+        const list = listAccounts(db).map((a) => ({
+          id: a.id, name: a.name, email: a.email, planType: a.planType, accountId: a.accountId,
+          authMode: a.authMode, status: a.status, weight: a.weight, disabledReason: a.disabledReason,
+          cooldownUntil: a.cooldownUntil, exhaustedUntil: a.exhaustedUntil,
+          primaryUsed: a.primaryUsed, primaryWindowMin: a.primaryWindowMin, primaryResetAt: a.primaryResetAt,
+          secondaryUsed: a.secondaryUsed, secondaryWindowMin: a.secondaryWindowMin, secondaryResetAt: a.secondaryResetAt,
+          creditsBalance: a.creditsBalance, creditsUnlimited: a.creditsUnlimited,
+          usageCheckedAt: a.usageCheckedAt, usageError: a.usageError, usageRaw: a.usageRaw,
+          usage: (() => {
+            /* 优先用规范化快照；老数据则现场解析原始 JSON */
+            if (a.usageNorm) { try { return JSON.parse(a.usageNorm); } catch { /* 落回下面 */ } }
+            if (a.usageRaw) { try { return parseUsageSnapshot(JSON.parse(a.usageRaw)); } catch { /* ignore */ } }
+            return null;
+          })(),
+          lastError: a.lastError, hasAccessToken: !!a.accessToken, hasRefreshToken: !!a.refreshToken, hasApiKey: !!a.apiKey
+        }));
+        sendJson(res, 200, { accounts: list, probes: probeResults() });
+        return;
+      }
+      case "account.create": {
+        const apiKey = String(body.apiKey ?? "").trim();
+        if (!apiKey) { sendError(res, { status: 400, code: "missing_api_key", message: "缺少 apiKey" }); return; }
+        const acc = createAccount(db, {
+          name: String(body.name ?? "api-key-" + uuidv4().slice(0, 6)),
+          authMode: "api_key", apiKey
+        });
+        sendJson(res, 200, { ok: true, id: acc.id });
+        return;
+      }
+      case "account.refreshToken": {
+        const refreshToken = String(body.refreshToken ?? "").trim();
+        if (!refreshToken) { sendError(res, { status: 400, code: "missing_refresh_token", message: "缺少 refreshToken" }); return; }
+        const { refreshAccessToken } = await import("../oauth.ts");
+        const set = await refreshAccessToken(cfg, refreshToken, "forced");
+        const info = parseIdToken(set.idToken);
+        const existing = info.accountId ? findAccountByAccountId(db, info.accountId) : null;
+        if (existing) {
+          updateAccountTokens(db, existing.id, { accessToken: set.accessToken, refreshToken: set.refreshToken ?? refreshToken, idToken: set.idToken ?? undefined });
+          sendJson(res, 200, { ok: true, id: existing.id, updated: true });
+          return;
+        }
+        const acc = createAccount(db, {
+          name: info.email ?? "oauth-" + uuidv4().slice(0, 6),
+          email: info.email, planType: info.planType, accountId: info.accountId,
+          authMode: "oauth", accessToken: set.accessToken,
+          refreshToken: set.refreshToken ?? refreshToken, idToken: set.idToken,
+          fingerprintSeed: uuidv4()
+        });
+        sendJson(res, 200, { ok: true, id: acc.id, created: true });
+        return;
+      }
+      case "account.oauth.begin": {
+        const mode = String(body.mode ?? "auto") === "manual" ? "manual" : "auto";
+        const url = await ctx.oauth.begin(mode);
+        const redirectUri = "http://127.0.0.1:" + cfg.oauthCallbackPort + "/auth/callback";
+        sendJson(res, 200, { url, redirectUri, mode, pending: ctx.oauth.pendingCount() });
+        return;
+      }
+      case "account.oauth.status": {
+        sendJson(res, 200, { status: ctx.oauth.status(), pending: ctx.oauth.pendingCount() });
+        return;
+      }
+      case "account.oauth.callback": {
+        const input = String(body.input ?? body.callbackUrl ?? body.code ?? "");
+        const t0 = Date.now();
+        const result = await ctx.oauth.completeManually(input, String(body.state ?? ""));
+        ctx.log.info("登录回调处理完成：" + (Date.now() - t0) + "ms（ok=" + result.ok + "）");
+        if (!result.ok && /用过|消费|invalid_grant/i.test(result.message)) {
+          const okAt = ctx.oauth.lastSuccessAt();
+          if (okAt && nowSec() - okAt < 180) {
+            sendJson(res, 200, { ok: true, message: "这个 code 刚才已经被本机的自动回调用掉了，账号已经在池子里（无需重复提交）", at: okAt });
+            return;
+          }
+        }
+        sendJson(res, result.ok ? 200 : 400, result);
+        return;
+      }
+      case "account.oauth.cancel": {
+        ctx.oauth.cancel();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      case "account.update": {
+        const id = Number(body.id);
+        if (body.weight !== undefined) setWeight(db, id, Number(body.weight));
+        if (body.action === "revive") reviveAccount(db, id);
+        if (body.action === "delete") {
+          const acc = getAccount(db, id);
+          if (acc?.refreshToken) await revokeToken(cfg, acc.refreshToken);
+          deleteAccount(db, id);
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      case "account.usage": {
+        const ids = body.id ? [Number(body.id)] : listAccounts(db).map((a) => a.id);
+        for (const id of ids) await refreshAccountUsage(db, cfg, createLogger(cfg), id);
+        sendJson(res, 200, { ok: true, refreshed: ids.length });
+        return;
+      }
+      /* 生图自检：真的发一次 /images/generations，确认模型 id 与账号权限 */
+      case "image.test": {
+        const model = String(body.model ?? cfg.imageModel).trim() || cfg.imageModel;
+        const allow = cfg.imageModels.length ? cfg.imageModels : [cfg.imageModel];
+        if (!allow.includes(model)) {
+          sendError(res, {
+            status: 400, code: "model_not_available",
+            message: "生图模型 " + model + " 不在允许清单里（当前允许：" + allow.join(" / ") + "）"
+          });
+          return;
+        }
+        const id = body.accountId ? Number(body.accountId) : null;
+        let account = id ? getAccount(db, id) : null;
+        if (!account) {
+          const pick = ctx.scheduler.pick({ sessionKey: "", kind: "none", exclude: new Set<number>(), keyMode: null, model });
+          if (!pick.account) {
+            sendError(res, { status: 503, code: "no_available_account", message: "号池没有可用账号，先登录一个再测" });
+            return;
+          }
+          account = await ctx.credentials.ensure(pick.account.id).catch(() => null);
+        } else {
+          account = (await ctx.credentials.ensure(account.id).catch(() => null)) ?? account;
+        }
+        if (!account) {
+          sendError(res, { status: 503, code: "no_available_account", message: "拿不到可用凭据" });
+          return;
+        }
+        try {
+          const r = await probeImage(cfg, account, model);
+          sendJson(res, 200, r);
+        } catch (e: any) {
+          sendJson(res, 200, {
+            ok: false, model, accountId: account.id, status: 0, latencyMs: 0, bytes: 0, format: null,
+            message: "生图自检请求失败：" + e.message.slice(0, 160)
+          });
+        }
+        return;
+      }
+      case "account.probe": {
+        const id = Number(body.id);
+        const acc = getAccount(db, id);
+        if (!acc) { sendError(res, { status: 404, code: "account_not_found", message: "账号不存在" }); return; }
+        /* 模型必须来自该账号自己的列表；没传就用首选（codex 优先） */
+        let model = String(body.model ?? "").trim();
+        if (!model) model = ctx.models.preferredFor(id);
+        if (!model) {
+          sendError(res, { status: 400, code: "no_model", message: "这个账号还没有模型列表，先点『刷新模型』再探活" });
+          return;
+        }
+        const allowed = ctx.models.slugsFor(id);
+        if (allowed.length && !allowed.includes(model)) {
+          sendError(res, { status: 400, code: "model_not_available", message: "该账号的模型列表里没有 " + model + "，请重新选择" });
+          return;
+        }
+        const r = await runProbe(cfg, acc, model);
+        sendJson(res, 200, r);
+        return;
+      }
+      case "keys": {
+        sendJson(res, 200, { keys: listKeys(db).map((k) => ({ ...k, hash: undefined, passthroughKey: k.passthroughKey ? "***" : null })) });
+        return;
+      }
+      case "key.create": {
+        const { key, plaintext } = createKey(db, {
+          name: String(body.name ?? "key-" + uuidv4().slice(0, 6)),
+          useCodexFingerprint: body.useCodexFingerprint !== false,
+          reasoningConflict: body.reasoningConflict || null,
+          modelAllow: Array.isArray(body.modelAllow) ? body.modelAllow : String(body.modelAllow ?? "").split(",").map((s: string) => s.trim()).filter(Boolean),
+          rpm: Number(body.rpm ?? 0), dailyTokens: Number(body.dailyTokens ?? 0),
+          passthroughKey: body.passthroughKey ? String(body.passthroughKey) : null
+        });
+        sendJson(res, 200, { ok: true, id: key.id, key: plaintext });
+        return;
+      }
+      case "key.update": {
+        const id = Number(body.id);
+        if (body.action === "delete") deleteKey(db, id);
+        if (body.action === "enable") setKeyEnabled(db, id, true);
+        if (body.action === "disable") setKeyEnabled(db, id, false);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      case "logs": {
+        const rows = queryRequestLogs(db, {
+          limit: Number(url.searchParams.get("limit") ?? 100),
+          offset: Number(url.searchParams.get("offset") ?? 0),
+          keyId: url.searchParams.get("keyId") ? Number(url.searchParams.get("keyId")) : undefined,
+          accountId: url.searchParams.get("accountId") ? Number(url.searchParams.get("accountId")) : undefined,
+          audit: url.searchParams.get("audit") ?? undefined,
+          sessionId: url.searchParams.get("sessionId") ?? undefined
+        });
+        sendJson(res, 200, { logs: rows });
+        return;
+      }
+      case "runtimeLogs": {
+        sendJson(res, 200, { logs: ctx.runtimeLog.query(Number(url.searchParams.get("limit") ?? 200)) });
+        return;
+      }
+      case "sticky": {
+        sendJson(res, 200, { bindings: listBindings(db, 200) });
+        return;
+      }
+      case "settings": {
+        const stored = allSettings(db);
+        const overridden = Object.keys(stored).filter((k) => k.startsWith("hot.")).map((k) => k.slice(4));
+        sendJson(res, 200, {
+          hot: {
+            upstreamProxy: cfg.upstreamProxy, upstreamBase: cfg.upstreamBase,
+            guardMode: cfg.guardMode, injectMissing: cfg.injectMissing, headerMode: cfg.headerMode,
+            bodyNormalize: cfg.bodyNormalize, fingerprintMode: cfg.fingerprintMode,
+            reasoningConflict: cfg.reasoningConflict, telemetryInspect: cfg.telemetryInspect,
+            modelValidation: cfg.modelValidation, modelDisabled: cfg.modelDisabled,
+            contextGuard: cfg.contextGuard, contextHeadroom: cfg.contextHeadroom,
+            imageModel: cfg.imageModel, imageModels: cfg.imageModels,
+            modelAuditMode: cfg.modelAuditMode, modelAuditAlertPct: cfg.modelAuditAlertPct,
+            egressBlockLoc: cfg.egressBlockLoc, ipCheckMode: cfg.ipCheckMode,
+            probeEnabled: cfg.probeEnabled, probeIntervalSec: cfg.probeIntervalSec,
+            sessionStickyTtlSec: cfg.sessionStickyTtlSec, upstreamTimeoutMs: cfg.upstreamTimeoutMs
+          },
+          restart: {
+            port: cfg.port, host: cfg.host, publicUrl: cfg.publicUrl, dataDir: cfg.dataDir,
+            oauthCallbackPort: cfg.oauthCallbackPort, logLevel: cfg.logLevel,
+            transportAlpn: cfg.transportAlpn, tlsMin: cfg.tlsMin, tlsMax: cfg.tlsMax,
+            tlsEcdhCurve: cfg.tlsEcdhCurve, proxyTls: cfg.proxyTls, maxSockets: cfg.maxSockets,
+            fingerprintOriginator: cfg.fingerprintOriginator, fingerprintUaVersion: cfg.fingerprintUaVersion,
+            fingerprintOs: cfg.fingerprintOs, fingerprintArch: cfg.fingerprintArch, fingerprintTerm: cfg.fingerprintTerm,
+            usagePollSec: cfg.usagePollSec, engineSignals: cfg.engineSignals
+          },
+          hotKeys: HOT_KEYS, restartKeys: RESTART_KEYS,
+          configPath: ctx.configPath, overridden,
+          egressBlocked: ctx.egressBlocked,
+          stored
+        });
+        return;
+      }
+      case "net.test": {
+        const r = await testConnectivity(cfg, body.proxy === undefined ? undefined : String(body.proxy));
+        sendJson(res, 200, r);
+        return;
+      }
+      case "settings.set": {
+        const key = String(body.key ?? "");
+        const value = body.value;
+        if (!key) { sendError(res, { status: 400, code: "missing_key", message: "缺少 key" }); return; }
+        if (key === "egress") {
+          const r = await checkEgress(cfg);
+          setSetting(db, "egressReport", JSON.stringify(r));
+          ctx.egressBlocked = !r.ok && cfg.ipCheckMode === "block" && r.warnings.some((x) => x.includes("代理未生效") || x.includes("在告警名单内"));
+          sendJson(res, 200, r);
+          return;
+        }
+        if (!isHotKey(key)) {
+          sendError(res, {
+            status: 400, code: "restart_required",
+            message: "「" + key + "」属于需要重启的配置：请改 " + ctx.configPath + " 的 restart 段，然后重启进程"
+          });
+          return;
+        }
+        const before = (cfg as any)[key];
+        const typed = coerceValue(before, value);
+        (cfg as any)[key] = typed;
+        /* 落库：面板覆盖层，重启后仍然生效（优先于 config.yaml） */
+        setSetting(db, "hot." + key, Array.isArray(typed) ? typed.join(",") : String(typed));
+        const wroteFile = writeHotValueToFile(ctx.configPath, key, typed);
+        if (key === "upstreamProxy") {
+          /* 换代理后旧连接不可复用，清掉 h2 会话池 */
+          const { closeH2Sessions } = await import("../upstream/h2.ts");
+          closeH2Sessions();
+        }
+        ctx.log.info("配置热更新 " + key + " = " + JSON.stringify(typed) + (wroteFile ? "（已同步 config.yaml）" : "（已落库）"));
+        sendJson(res, 200, { ok: true, key, value: typed, persisted: wroteFile ? "config.yaml+db" : "db" });
+        return;
+      }
+      case "models": {
+        const accountId = url.searchParams.get("accountId") ? Number(url.searchParams.get("accountId")) : undefined;
+        sendJson(res, 200, ctx.models.listForPanel(accountId));
+        return;
+      }
+      case "models.refresh": {
+        const accountId = body.accountId ? Number(body.accountId) : undefined;
+        const r = accountId ? await ctx.models.refreshAccount(accountId, true) : await ctx.models.refresh(true);
+        sendJson(res, 200, { ...r, models: ctx.models.listForPanel(accountId) });
+        return;
+      }
+      default:
+        sendError(res, { status: 404, code: "unknown_action", message: "未知操作: " + action });
+    }
+  } catch (e: any) {
+    ctx.log.error("面板操作失败 " + action + ": " + e.message);
+    sendError(res, { status: 500, code: "panel_error", message: e.message });
+  }
+}

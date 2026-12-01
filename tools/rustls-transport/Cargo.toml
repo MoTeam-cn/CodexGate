@@ -1,0 +1,15 @@
+[package]
+name = "codexgate-rustls-transport"
+version = "0.1.0"
+edition = "2021"
+description = "把 ClientHello 交给 rustls：与 codex 同源 TLS 出口（CONNECT 隧道）"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+rustls-pki-types = "1"
+webpki-roots = "0.26"
+
+[profile.release]
+opt-level = 2
+strip = true

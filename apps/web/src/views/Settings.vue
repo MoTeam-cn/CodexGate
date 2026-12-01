@@ -1,0 +1,95 @@
+<script setup lang="ts">
+import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NSkeleton, NSpace, NTag } from "naive-ui";
+import AdvancedSection from "../components/settings/AdvancedSection.vue";
+import ModelSection from "../components/settings/ModelSection.vue";
+import NetworkSection from "../components/settings/NetworkSection.vue";
+import RestartSection from "../components/settings/RestartSection.vue";
+import { useSettings } from "../composables/useSettings";
+import { copyText } from "../ui";
+
+/* 设置页只做拼装：常用项在「常用」，技术项折叠进「高级」 */
+const {
+  data, hot, saving, busy, testResult, imageTest, dirtyCount, egressBad,
+  touch, reset, save, testProxy, runEgress, testImage
+} = useSettings();
+</script>
+
+<template>
+  <div class="page">
+    <n-card v-if="!data" size="small"><n-skeleton height="220px" /></n-card>
+
+    <template v-else>
+      <Transition name="slide-up" appear>
+        <n-alert v-if="egressBad" type="error" :bordered="false">
+          出口不可用：<code>/v1</code> 请求会被 503 拒绝。先在下面「网络与出口」里测试并修好代理。
+        </n-alert>
+      </Transition>
+
+      <n-card size="small" title="配置来源">
+        <template #header-extra>
+          <n-tag size="small" :bordered="false" :type="dirtyCount ? 'warning' : 'success'">
+            {{ dirtyCount ? dirtyCount + " 项未保存" : "已同步" }}
+          </n-tag>
+        </template>
+        <div class="mono dim" style="word-break: break-all">{{ data.configPath }}</div>
+        <div class="row" style="margin-top: 8px">
+          <n-button size="tiny" @click="copyText(data.configPath)">复制路径</n-button>
+          <n-tag v-if="data.overridden.length" size="small" :bordered="false" type="warning">
+            面板覆盖 {{ data.overridden.length }} 项（{{ data.overridden.join(", ") }}）
+          </n-tag>
+          <span class="dim" style="font-size: 12px">面板改的值会落库并回写 config.yaml，优先级高于文件</span>
+        </div>
+      </n-card>
+
+      <n-collapse :default-expanded-names="['net', 'model']" arrow-placement="right">
+        <n-collapse-item title="网络与出口" name="net">
+          <template #header-extra><n-tag size="tiny" :bordered="false">常用</n-tag></template>
+          <NetworkSection
+            :hot="hot"
+            :busy="busy"
+            :test-result="testResult"
+            :on-touch="touch"
+            :on-test="() => testProxy(true)"
+            :on-egress="runEgress"
+          />
+        </n-collapse-item>
+
+        <n-collapse-item title="模型与生图" name="model">
+          <template #header-extra><n-tag size="tiny" :bordered="false">常用</n-tag></template>
+          <n-space vertical :size="10">
+            <ModelSection
+              :hot="hot"
+              :on-touch="touch"
+              :testing-image="busy.is('image.test')"
+              :image-test="imageTest"
+              :on-test-image="testImage"
+            />
+            <n-alert type="info" :bordered="false">
+              没有"默认推理模型"这一项：模型清单按账号实时从 <code>/models</code> 拉取，
+              请求没写 model 时用并集里第一个；探活在「模型/探活」弹窗里从该账号的列表里选。
+            </n-alert>
+          </n-space>
+        </n-collapse-item>
+
+        <n-collapse-item title="高级（谨慎修改）" name="advanced">
+          <template #header-extra><n-tag size="tiny" :bordered="false" type="warning">技术项</n-tag></template>
+          <AdvancedSection :hot="hot" :on-touch="touch" />
+        </n-collapse-item>
+
+        <n-collapse-item title="需重启生效（只读）" name="restart">
+          <template #header-extra><n-tag size="tiny" :bordered="false">只读</n-tag></template>
+          <RestartSection :restart="data.restart" :config-path="data.configPath" />
+        </n-collapse-item>
+      </n-collapse>
+
+      <Transition name="slide-up">
+        <div v-if="dirtyCount" class="row sticky-bar">
+          <n-tag size="small" type="warning" :bordered="false">{{ dirtyCount }} 项待保存</n-tag>
+          <n-button type="primary" size="small" :loading="saving" @click="save()">保存并热生效</n-button>
+          <n-button size="small" quaternary @click="reset()">还原</n-button>
+          <span class="dim" style="font-size: 12px">改代理会二次确认</span>
+        </div>
+      </Transition>
+    </template>
+  </div>
+</template>

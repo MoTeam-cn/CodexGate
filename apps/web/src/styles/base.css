@@ -1,0 +1,162 @@
+/* 基础排版与通用工具类（颜色跟随 naive-ui 暗色主题） */
+html, body, #app { height: 100%; margin: 0; }
+
+body {
+  background: #101014;
+  color: #e6e8ee;
+  font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+.mono { font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 11px; }
+.dim { color: #8b93a7; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.page { display: flex; flex-direction: column; gap: 14px; padding-bottom: 32px; }
+.field-label { color: #8b93a7; font-size: 12px; margin-bottom: 4px; }
+
+/* 原始 JSON / 长文本展示 */
+.pre-block {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: #8b93a7;
+  max-height: 320px;
+  overflow: auto;
+}
+
+/* 表格单元格里的单行布局（长内容一律进 tooltip，避免换行把行高撑起来） */
+.cell-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* 模型清单行：名字 + 一排小标签 + 按钮，整行只占一行高 */
+.model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid #1e222b;
+  min-height: 30px;
+}
+.model-row:last-of-type { border-bottom: none; }
+
+.model-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.model-name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+/* 底部吸附的保存条 */
+.sticky-bar {
+  position: sticky;
+  bottom: 0;
+  background: #16181f;
+  border: 1px solid #2a2f3a;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
+}
+
+/* 顶部固定栏：始终置顶，滚动时不会跑掉 */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 200;
+  background: rgba(16, 16, 20, 0.9);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid #1e222b;
+}
+
+.app-header-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+}
+
+.app-header-nav { padding: 0 10px; }
+.app-header-nav .n-menu { --n-item-height: 34px; }
+
+/* 右上角的全局加载状态 */
+.net-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 18px;
+  color: #8b93a7;
+  font-size: 11px;
+}
+.net-indicator.is-active { color: #4c8dff; }
+.net-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2f9e44;
+}
+.net-text { font-variant-numeric: tabular-nums; }
+
+/* 顶部两条进度条：细=滚动位置，粗=请求/资源加载 */
+.progress-top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 3000;
+  pointer-events: none;
+}
+.progress-scroll {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: rgba(76, 141, 255, 0.35);
+  transition: width 0.08s linear;
+}
+.progress-net {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: linear-gradient(90deg, #4c8dff, #63e6be);
+  box-shadow: 0 0 8px rgba(76, 141, 255, 0.6);
+  transition: width 0.18s ease, opacity 0.3s ease;
+}
+
+/* 探活弹窗里的模型清单滚动区：右侧留出间隙，滚动条不压内容 */
+.model-scroll {
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 8px;
+  scrollbar-gutter: stable;
+}
+
+/* 外壳：整页用窗口滚动，header 用 sticky 才能可靠置顶 */
+.app-shell { min-height: 100vh; }
+.app-main { max-width: 1600px; margin: 0 auto; }
+
+/* 顶栏 logo */
+.brand-logo {
+  width: 20px;
+  height: 20px;
+  display: block;
+  flex: 0 0 auto;
+  /* 官方 svg 靠 prefers-color-scheme 变色，面板固定深色，这里强制反白 */
+  filter: brightness(0) invert(1);
+}

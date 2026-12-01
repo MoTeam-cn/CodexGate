@@ -1,0 +1,329 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { H, RESPONSE_DROP_HEADERS } from "../constants.ts";
+import { newRequestId, sessionKeyOf } from "../ids.ts";
+import { readJson, readRaw } from "../http/body.ts";
+import { sendError, sendJson, setUpstreamHeaders } from "../http/respond.ts";
+import { buildOutboundHeaders, pairsToObject } from "../upstream/headers.ts";
+import { callUpstream, readBody } from "../upstream/request.ts";
+import { normalizeBody, normalizeHeaders, promptFingerprint } from "../upstream/normalize.ts";
+import { decodeStream, readDecoded } from "../upstream/decode.ts";
+import { createSSETap } from "../upstream/sse.ts";
+import { responsesUrlForBase } from "../oauth.ts";
+import { rawHeaderPairs, nowSec, truncate, headerValue } from "../utils.ts";
+import { isGuardExempt, checkIdentity } from "../guard.ts";
+import { classifyFailure, cooldownSeconds, isExhaustion, sealUntil, shouldFailover } from "../pool/exhaustion.ts";
+import { ModelAudit, modelVerdict, usageFromResponseBody } from "../audit/model-audit.ts";
+import { evaluateEngine } from "../audit/engine-signal.ts";
+import { observeRateLimitHeaders } from "../pool/usage.ts";
+import { relayTurnState } from "../pool/turn-state.ts";
+import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "../translate/reasoning.ts";
+import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
+import { today } from "../store/keys.ts";
+import { getAccount } from "../store/accounts.ts";
+import type { AppContext } from "../context.ts";
+import type { Account, TokenUsage } from "../types.ts";
+
+const ZERO_USAGE: TokenUsage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
+
+export async function handleResponses(ctx: AppContext, req: IncomingMessage, res: ServerResponse, auth: any): Promise<void> {
+  const { cfg, db, log, scheduler } = ctx;
+  const reqId = newRequestId();
+  const started = Date.now();
+  const key = auth.apiKey;
+  const clientPairs = rawHeaderPairs(req.rawHeaders);
+
+  if (!isGuardExempt(req.method ?? "POST", req.url ?? "")) {
+    const enforce = key ? key.useCodexFingerprint : true;
+    if (enforce && cfg.guardMode !== "off") {
+      const check = checkIdentity(clientPairs, cfg);
+      if (!check.ok && cfg.guardMode === "strict") {
+        sendError(res, {
+          status: 400, code: "invalid_client_identity", type: "invalid_request_error", requestId: reqId,
+          message: "请求缺少 Codex 客户端身份头：" + check.missing.join(", ")
+        });
+        return;
+      }
+      if (!check.ok) log.warn("守卫放行（lenient）：缺少 " + check.missing.join(", "));
+    }
+  }
+
+  const raw = await readRaw(req, cfg.maxBodyBytes);
+  let body: any;
+  try {
+    body = JSON.parse(raw.toString("utf8") || "{}");
+  } catch {
+    sendError(res, { status: 400, code: "invalid_json", requestId: reqId, message: "请求体不是合法 JSON" });
+    return;
+  }
+
+  /* 请求规范化：去掉 chat 专有字段、补 codex 必带项，避免上游把这次请求看成"转译器" */
+  const normalized = normalizeBody(body, { mode: cfg.bodyNormalize, hasReasoning: hasReasoningItems(body) });
+  body = normalized.body;
+  const requestedTier = typeof body.service_tier === "string" ? body.service_tier : "";
+  const requestedEffort = String(body?.reasoning?.effort ?? "");
+  const fingerprint = promptFingerprint(body, String(body.model ?? ctx.models.firstSlug()));
+
+  const requestedModel = String(body.model ?? ctx.models.firstSlug());
+  if (cfg.modelDisabled.includes(requestedModel)) {
+    sendError(res, { status: 404, code: "model_not_found", requestId: reqId, message: "模型 " + requestedModel + " 已被网关隐藏" });
+    return;
+  }
+  if (key && key.modelAllow.length && !key.modelAllow.includes(requestedModel)) {
+    sendError(res, { status: 403, code: "model_not_allowed", requestId: reqId, message: "该 Key 不允许使用模型 " + requestedModel });
+    return;
+  }
+
+  if (cfg.contextGuard !== "off") {
+    const limit = ctx.models.limitFor(requestedModel);
+    if (limit > 0) {
+      const est = estimateInputTokens(body);
+      const budget = Math.floor(limit * (1 - cfg.contextHeadroom));
+      if (est > budget) {
+        const msg = "估算输入 " + est + " tokens 超过模型窗口预算 " + budget + "（context_window=" + limit + "）";
+        if (cfg.contextGuard === "block") {
+          sendError(res, { status: 400, code: "context_length_exceeded", type: "invalid_request_error", requestId: reqId, message: msg });
+          return;
+        }
+        log.warn(msg);
+      }
+    }
+  }
+
+  const sessionKey = sessionKeyFrom(clientPairs, body, key?.id ?? 0);
+  const exclude = new Set<number>();
+  let attempt = 0;
+  let stripped = 0;
+
+  while (attempt < 3) {
+    attempt++;
+    const pick = scheduler.pick({
+      sessionKey: sessionKey.key, kind: sessionKey.kind, exclude,
+      keyMode: key?.reasoningConflict ?? null, model: requestedModel
+    });
+
+    if (!pick.account) {
+      if (pick.outcome === "broken") {
+        sendError(res, {
+          status: 409, code: "session_bound_account_unavailable", type: "invalid_request_error", requestId: reqId,
+          message: "该会话已绑定账号 " + pick.boundAccountId + "，" + pick.reason + "。REASONING_CONFLICT=strict 下不换号，请新开一个 thread 或改用 strip 模式。"
+        });
+      } else {
+        sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
+      }
+      return;
+    }
+
+    if (pick.switchedFrom !== null && pick.switchedFrom !== undefined) {
+      if (hasReasoningItems(body) && cfg.reasoningConflict !== "strip") {
+        sendError(res, {
+          status: 409, code: "session_bound_account_unavailable", type: "invalid_request_error", requestId: reqId,
+          message: "会话原先绑定账号 " + pick.switchedFrom + "，该账号不可用；当前模式不允许带货换号（设置 REASONING_CONFLICT=strip 可降级继续）。"
+        });
+        return;
+      }
+    }
+
+    let account: Account;
+    try {
+      account = await ctx.credentials.ensure(pick.account.id);
+    } catch (e: any) {
+      log.warn("账号 " + pick.account.id + " 凭据不可用: " + e.message);
+      exclude.add(pick.account.id);
+      if (attempt >= 3) {
+        sendError(res, { status: 502, code: "credential_unavailable", type: "server_error", requestId: reqId, message: "账号凭据不可用：" + e.message });
+        return;
+      }
+      continue;
+    }
+
+    const attemptBody = structuredClone(body);
+    if (attempt > 1 || pick.switchedFrom) {
+      if (cfg.reasoningConflict === "strip") {
+        const r = stripReasoningItems(attemptBody);
+        stripped += r.removed;
+      }
+    }
+
+    const built = buildOutboundHeaders({
+      cfg, db, key, account, clientPairs, sessionKey: sessionKey.key, body: attemptBody,
+      passthrough: !!(key && key.passthroughKey)
+    });
+
+    const normalizedHeaders = normalizeHeaders(built.pairs, cfg.headerMode);
+    const headers = pairsToObject(normalizedHeaders.pairs);
+    const url = responsesUrlForBase(cfg.upstreamBase);
+    let upstream;
+    try {
+      upstream = await callUpstream(cfg, url, {
+        method: "POST",
+        headers,
+        body: Buffer.from(JSON.stringify(attemptBody)),
+        timeoutMs: cfg.upstreamTimeoutMs
+      });
+    } catch (e: any) {
+      log.warn("上游连接失败 account=" + account.id + " " + e.message);
+      exclude.add(account.id);
+      if (attempt >= 3) {
+        sendError(res, { status: 502, code: "upstream_unreachable", type: "server_error", requestId: reqId, message: "上游不可达：" + e.message });
+        return;
+      }
+      continue;
+    }
+
+    if (upstream.status !== 200) {
+      const buf = await readDecoded(upstream.stream, upstream.headers, 1024 * 1024);
+      const text = buf.toString("utf8");
+      const fail = classifyFailure(upstream.status, text, upstream.headers);
+      log.warn("上游 " + upstream.status + " account=" + account.id + " kind=" + fail.kind + " code=" + fail.code);
+
+      if (isExhaustion(fail.kind)) {
+        const until = sealUntil(fail.resetsAt, fail.windowMin);
+        scheduler.report(account.id, "seal", until, "额度耗尽: " + fail.code);
+        exclude.add(account.id);
+        if (attempt < 3) continue;
+      } else if (shouldFailover(fail.kind) && attempt < 3 && cfg.reasoningConflict !== "strict") {
+        const secs = cooldownSeconds(fail.kind);
+        if (secs > 0) scheduler.report(account.id, "cooldown", nowSec() + secs, "upstream " + upstream.status + " " + fail.kind);
+        exclude.add(account.id);
+        continue;
+      } else if (fail.kind === "workspace") {
+        scheduler.report(account.id, "disable", 0, "工作区无权限: " + fail.code);
+      } else if (fail.kind === "auth") {
+        try {
+          await ctx.credentials.forceRefresh(account.id);
+        } catch { /* 刷新失败留给下面的冷却 */ }
+        if (attempt < 3) {
+          scheduler.report(account.id, "cooldown", nowSec() + 600, "401 after refresh");
+          exclude.add(account.id);
+          continue;
+        }
+      }
+
+      insertRequestLog(db, {
+        reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+        status: upstream.status, outcome: "upstream_error", errorCode: fail.code || fail.kind,
+        accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
+        latencyMs: Date.now() - started, reasoningStripped: stripped,
+        clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+        detail: truncate(text, 800)
+      });
+      setUpstreamHeaders(res, upstream.headers, RESPONSE_DROP_HEADERS);
+      res.writeHead(upstream.status);
+      res.end(buf);
+      return;
+    }
+
+    /* 200：SSE 逐字节透传 + 旁路嗅探 */
+    const audit = new ModelAudit();
+    const tap = createSSETap({
+      onFrame: (event, data) => {
+        let json: any = null;
+        try { json = JSON.parse(data); } catch { return; }
+        audit.observe(json, event || String(json?.type ?? ""));
+      }
+    });
+
+    const decoded = decodeStream(upstream.stream, upstream.headers);
+    const turnState = relayTurnState(db, sessionKey.key, account.id, upstream.headers, cfg.sessionStickyTtlSec);
+    const engine = evaluateEngine(upstream.headers, null, cfg.engineSignals);
+    observeRateLimitHeaders(db, account.id, upstream.headers);
+
+    setUpstreamHeaders(res, upstream.headers, RESPONSE_DROP_HEADERS);
+    if (turnState) res.setHeader(H.codexTurnState, turnState);
+    if (stripped) res.setHeader("x-cgw-reasoning-stripped", String(stripped));
+    res.setHeader("x-request-id", reqId);
+    res.writeHead(200, { "content-type": upstream.headers["content-type"] ?? "text/event-stream; charset=utf-8" });
+
+    const usage: TokenUsage = { ...ZERO_USAGE };
+    let finished = false;
+
+    const finish = (outcome: string, errorCode = "") => {
+      if (finished) return;
+      finished = true;
+      const verdict = modelVerdict(requestedModel, audit.model());
+      const observedTier = audit.serviceTier();
+      const tierDowngraded = !!requestedTier && !!observedTier && requestedTier.toLowerCase() !== observedTier.toLowerCase();
+      if (tierDowngraded) {
+        ctx.runtimeLog.add("warn", "服务档位下降 req=" + reqId + " account=" + account.id + " 请求=" + requestedTier + " 实得=" + observedTier);
+      }
+      insertRequestLog(db, {
+        reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+        responseModel: audit.model(), modelAudit: verdict,
+        engineOk: engine === "engine_ok" ? true : engine === "engine_missing" ? false : null,
+        accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
+        status: 200, outcome, latencyMs: Date.now() - started, usage, reasoningStripped: stripped,
+        clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+        serviceTier: observedTier, reasoningEffort: requestedEffort, promptFingerprint: fingerprint,
+        detail: [
+          audit.hasConflict() ? "model_conflict frames=" + audit.frameCount() : "",
+          tierDowngraded ? "tier_downgrade " + requestedTier + "->" + observedTier : "",
+          normalized.changed.length ? "norm:" + normalized.changed.join(",") : "",
+          normalized.droppedKeys.length ? "drop:" + normalized.droppedKeys.join(",") : ""
+        ].filter(Boolean).join(" ")
+      });
+      if (key) addKeyUsage(db, key.id, usage, today());
+      if (verdict === "mismatch") {
+        ctx.runtimeLog.add("warn", "模型不匹配 req=" + reqId + " account=" + account.id + " sent=" + requestedModel + " got=" + audit.model());
+      }
+    };
+
+    decoded.on("data", (chunk: Buffer) => {
+      tap.push(chunk);
+      extractUsageFromChunk(chunk, usage);
+      if (!res.write(chunk)) (decoded as any).pause?.();
+    });
+    res.on("drain", () => (decoded as any).resume?.());
+    decoded.on("end", () => { tap.end(); finish("ok"); res.end(); });
+    decoded.on("error", (e: Error) => { log.warn("上游流错误: " + e.message); finish("stream_error", "stream_error"); try { res.end(); } catch { /* ignore */ } });
+    upstream.stream.setTimeout(cfg.sseIdleTimeoutMs, () => {
+      log.warn("上游 SSE 空闲超时 account=" + account.id);
+      finish("idle_timeout", "idle_timeout");
+      upstream.stream.destroy(new Error("idle timeout"));
+      try { res.end(); } catch { /* ignore */ }
+    });
+    res.on("close", () => {
+      if (!finished) { upstream.stream.destroy(); finish("client_closed", "client_closed"); }
+    });
+    return;
+  }
+}
+
+function sessionKeyFrom(pairs: any[], body: any, apiKeyId: number): { key: string; kind: string } {
+  const get = (name: string) => {
+    const p = pairs.find((x) => x.name.toLowerCase() === name);
+    return p ? p.value : "";
+  };
+  return sessionKeyOf({
+    threadId: get(H.threadId) || get(H.conversationId),
+    sessionId: get(H.sessionId) || get(H.sessionIdLegacy),
+    promptCacheKey: typeof body?.prompt_cache_key === "string" ? body.prompt_cache_key : "",
+    apiKeyId
+  });
+}
+
+/** 从 SSE 分片里累加 usage（response.completed 的六维） */
+function extractUsageFromChunk(chunk: Buffer, usage: TokenUsage): boolean {
+  const text = chunk.toString("utf8");
+  if (!text.includes("usage") && !text.includes("completed")) return false;
+  const idx = text.indexOf('"usage"');
+  if (idx < 0) return false;
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    const m = /^data: (.+)$/m.exec(block);
+    if (!m) continue;
+    try {
+      const j = JSON.parse(m[1]!);
+      const type = String(j?.type ?? "");
+      if (type === "response.completed" || type === "response.incomplete") {
+        const u = usageFromResponseBody(j);
+        usage.inputTokens = u.inputTokens;
+        usage.cachedInputTokens = u.cachedInputTokens;
+        usage.cacheWriteInputTokens = u.cacheWriteInputTokens;
+        usage.outputTokens = u.outputTokens;
+        usage.reasoningTokens = u.reasoningTokens;
+        usage.totalTokens = u.totalTokens;
+        return true;
+      }
+    } catch { /* 分片跨块，交给下一块 */ }
+  }
+  return false;
+}

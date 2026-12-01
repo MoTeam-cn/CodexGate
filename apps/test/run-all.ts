@@ -1,0 +1,737 @@
+import fs from "node:fs";
+import { spawnSync as spawnSync2 } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { startMock, startMock as startMock2 } from "./mock-upstream.ts";
+import { createApp } from "../server/app.ts";
+import { modelVerdict, normalizeModelName, usageFromResponseBody, ModelAudit } from "../server/audit/model-audit.ts";
+import { evaluateEngine } from "../server/audit/engine-signal.ts";
+import { classifyFailure, sealUntil, cooldownSeconds, shouldFailover } from "../server/pool/exhaustion.ts";
+import { chatToResponses } from "../server/translate/chat-to-responses.ts";
+import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "../server/translate/reasoning.ts";
+import { checkIdentity, injectProtocol, type HeaderPair } from "../server/guard.ts";
+import { parseProxyUrl } from "../server/net/proxy.ts";
+import { loadConfig } from "../server/config.ts";
+import { buildAuthorizeUrl, friendlyOAuthError, parseIdToken } from "../server/oauth.ts";
+import { HOT_KEYS, RESTART_KEYS, isHotKey, ensureConfigFile, loadConfigFile, writeHotValueToFile } from "../server/config-file.ts";
+import { requestBuffer } from "../server/net/request.ts";
+import { parseUsageSnapshot } from "../server/pool/usage.ts";
+import { saveAccountModels } from "../server/store/models.ts";
+import { openDb as openDb2 } from "../server/store/db.ts";
+import { createAccount as createAccount2 } from "../server/store/accounts.ts";
+import { ModelsService } from "../server/models.ts";
+import { RUSTLS_CIPHERS, RUSTLS_ECDH_GROUPS, RUSTLS_SIGALGS, RUSTLS_ALPN, CODEX_CLI_VERSION, CODEX_ACCEPT_ENCODING } from "../server/constants.ts";
+import { renderStaticChecks } from "./static-checks.ts";
+import { normalizeBody, normalizeHeaders, promptFingerprint } from "../server/upstream/normalize.ts";
+import { parseTrace } from "../server/net/ipcheck.ts";
+import type { HeaderPair } from "../server/guard.ts";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const TMPBASE = path.join(ROOT, ".tmp");
+function mkTmp(prefix: string): string {
+  fs.mkdirSync(TMPBASE, { recursive: true });
+  return fs.mkdtempSync(path.join(TMPBASE, prefix));
+}
+
+let pass = 0;
+let fail = 0;
+const failures: string[] = [];
+
+function ok(cond: boolean, label: string): void {
+  if (cond) { pass++; } else { fail++; failures.push(label); console.log("  ✗ " + label); }
+}
+function eq(a: unknown, b: unknown, label: string): void {
+  const same = JSON.stringify(a) === JSON.stringify(b);
+  if (!same) { fail++; failures.push(label + " (got " + JSON.stringify(a) + " want " + JSON.stringify(b) + ")"); console.log("  ✗ " + label + " got=" + JSON.stringify(a) + " want=" + JSON.stringify(b)); }
+  else pass++;
+}
+
+async function unitTests(): Promise<void> {
+  console.log("\n[static] 前端未导入标识符检查");
+  {
+    const { checkWebImports } = await import("./web-imports.ts");
+    const r3 = checkWebImports(path.join(ROOT, "web", "src"));
+    ok(r3.problems.length === 0, "前端没有『用了但没 import』的标识符（" + r3.checked + " 个文件）" + (r3.problems.length ? "：" + r3.problems.slice(0, 3).join("；") : ""));
+  }
+
+  console.log("\n[static] 前端类型检查（tsc，抓未定义标识符）");
+  {
+    const tscBin = path.join(ROOT, "web", "node_modules", "typescript", "bin", "tsc");
+    if (!fs.existsSync(tscBin)) {
+      console.log("  (跳过：没找到 typescript)");
+    } else {
+      const r2 = spawnSync2(process.execPath, [tscBin, "-p", "tsconfig.check.json"], {
+        cwd: path.join(ROOT, "web"), encoding: "utf8", timeout: 240000,
+        env: { ...process.env, NODE_OPTIONS: "" }
+      });
+      const msg = ((r2.stdout ?? "") + (r2.stderr ?? "")).trim();
+      const denied = !!r2.error && /EPERM|EACCES|ENOENT/.test(r2.error.message);
+      if (denied) {
+        console.log("  (跳过 tsc：当前环境禁止子进程；上面的静态检查已覆盖同一类问题)");
+      } else {
+        if (r2.status !== 0) console.log("  tsc 失败 out=" + msg.slice(0, 400));
+        ok(r2.status === 0, "tsc 类型检查通过" + (msg ? "：" + msg.split("\n")[0] : ""));
+      }
+    }
+  }
+
+  console.log("\n[unit] 生图自检（/images/generations）");
+  {
+    const dir = mkTmp("img-");
+    const mock = await startMock2();
+    const cfg = loadConfig({ UPSTREAM_BASE: mock.url, UPSTREAM_PROXY: "", IP_CHECK: "off" });
+    const db = openDb2(dir);
+    const acc = createAccount2(db, { name: "img", authMode: "api_key", apiKey: "sk-img" });
+    const { probeImage } = await import("../server/audit/image-probe.ts");
+    const good = await probeImage(cfg, acc, "gpt-image-1");
+    ok(good.ok, "生图自检通过（模型 id 正确 + 图片可解码）");
+    eq(good.format, "png", "嗅探出 png");
+    ok(good.bytes > 50, "拿到真实图片字节");
+    eq(good.accountId, acc.id, "结果里带上是哪个账号跑的");
+    const bad = await probeImage(cfg, acc, "gpt-image-9");
+    ok(!bad.ok, "模型 id 不对时自检失败");
+    ok(bad.message.includes("生图模型") || bad.message.includes("HTTP 404"), "错误信息给出人话：" + bad.message.slice(0, 40));
+    const sent = mock.hits.filter((h: any) => /\/images\/generations/.test(h.path)).pop();
+    eq(JSON.parse(sent.body).model, "gpt-image-9", "请求体确实把模型 id 转发到上游");
+    ok(JSON.parse(sent.body).prompt.length > 0, "请求体带 prompt");
+    db.raw.close();
+    await mock.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  console.log("\n[unit] 账号昵称（id_token）");
+  {
+    const b64 = (o: any) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const jwt = b64({ alg: "none" }) + "." + b64({
+      email: "momail@vip.qq.com",
+      name: "小墨",
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct-1", chatgpt_plan_type: "team" }
+    }) + ".sig";
+    const info = parseIdToken(jwt);
+    eq(info.name, "小墨", "从 id_token 取昵称，不再把邮箱当账号名");
+    eq(info.email, "momail@vip.qq.com", "邮箱照常保留（tooltip 里展示）");
+    eq(info.accountId, "acct-1", "账号标识");
+    eq(parseIdToken(null).name, null, "没有 id_token 时不报错");
+  }
+
+  console.log("\n[unit] 重置倒计时与本地时区");
+  {
+    const L = await import("../web/src/labels.ts");
+    const now = 1796100000;
+    eq(L.resetText(now + 6 * 86400 + 9 * 3600, now), "6.4 天后", "倒计时按天显示");
+    eq(L.resetText(now + 3600 * 3, now), "3 小时后", "倒计时按小时显示");
+    eq(L.resetText(now + 600, now), "10 分钟后", "倒计时按分钟显示");
+    eq(L.resetText(now - 10, now), "已到期", "过期显示已到期");
+    ok(/^\d{2}-\d{2} \d{2}:\d{2}$/.test(L.fmtShort(now)), "本地时间格式 MM-DD HH:mm（浏览器时区）");
+    const line = L.resetLine(now + 3600);
+    ok(line.includes("重置") && line.includes(L.tzName()), "重置行里带时区名，避免 UTC/本地歧义");
+    ok(typeof L.tzName() === "string" && L.tzName().length > 2, "能取到当前时区名");
+  }
+
+  console.log("\n[unit] 操作列宽度自适应（空间够就平铺，不够才折叠）");
+  {
+    const { accountColumns } = await import("../web/src/columns/accounts.ts");
+    const noop = () => {};
+    const h2 = {
+      isBusy: () => false, onDetail: noop, onProbe: noop, onUsage: noop,
+      onRevive: noop, onRemove: noop, probes: () => ({}), wide: () => false
+    };
+    const narrow = accountColumns(h2 as any);
+    const opsNarrow = narrow.find((c: any) => c.key === "ops") as any;
+    eq(opsNarrow.width, 210, "窄容器：操作列 210px（收进 ⋯）");
+    const wideCols = accountColumns({ ...h2, wide: () => true } as any);
+    const opsWide = wideCols.find((c: any) => c.key === "ops") as any;
+    eq(opsWide.width, 300, "宽容器：操作列 300px（全部平铺）");
+    ok(typeof opsWide.render === "function" && opsWide.render !== opsNarrow.render, "两种宽度渲染不同");
+  }
+
+  console.log("\n[unit] 顶部加载进度（请求计数）");
+  {
+    const g: any = globalThis;
+    const oldFetch = g.fetch;
+    const oldStorage = g.localStorage;
+    g.localStorage = { getItem: () => "t", setItem: () => {}, removeItem: () => {} };
+    g.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    const net = await import("../web/src/composables/useNetActivity.ts");
+    const api = await import("../web/src/api.ts");
+    const n = net.useNetActivity();
+    eq(n.active.value, false, "空闲时进度条不显示");
+    const p1 = api.call("overview");
+    eq(n.pending.value, 1, "发一个请求 → 计数 1");
+    ok(n.progress.value > 0, "进度条开始推进");
+    const p2 = api.call("accounts");
+    eq(n.label.value, "请求中 2", "并发请求计数合并显示");
+    await Promise.all([p1, p2]);
+    eq(n.pending.value, 0, "请求结束计数归零");
+    eq(n.progress.value, 100, "结束时补满到 100%");
+    await new Promise((r) => setTimeout(r, 420));
+    eq(n.progress.value, 0, "稍后自动淡出复位");
+    g.fetch = oldFetch;
+    g.localStorage = oldStorage;
+  }
+
+  console.log("\n[unit] 前端组合逻辑（探活弹窗状态机）");
+  {
+    /* 用桩 fetch 跑一遍 useProbe：确认 12 个模型只露 6 个、搜索有效、每个模型独立 loading */
+    const g: any = globalThis;
+    const oldFetch = g.fetch;
+    const oldStorage = g.localStorage;
+    g.localStorage = { getItem: () => "t", setItem: () => {}, removeItem: () => {} };
+    const modelsBody = {
+      models: Array.from({ length: 12 }, (_, i) => ({
+        slug: i === 0 ? "gpt-6.2-sol" : "gpt-6.2-" + i,
+        displayName: "m" + i, contextWindow: 500000, maxContextWindow: 872000
+      })),
+      fetchedAt: 1796105000, source: "account"
+    };
+    const seen: string[] = [];
+    g.fetch = async (url: any, init?: any) => {
+      const u = String(url);
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      seen.push(u.replace(/^.*action=/, "") + (body.model ? " [" + body.model + "]" : ""));
+      const json = (o: any) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+      if (u.includes("models.refresh")) return json({ ok: true, count: 12, message: "已更新", tookMs: 1234, models: modelsBody });
+      if (u.includes("account.probe")) {
+        return json({ accountId: 1, model: body.model, servedModel: body.model, ttftMs: 210, at: 1796105000, ok: true, latencyMs: 480, status: 200, degraded: false, message: "通过", challenge: "A:", expected: "49", got: "49" });
+      }
+      if (u.includes("action=models")) return json(modelsBody);
+      return json({ ok: true });
+    };
+    const { useProbe } = await import("../web/src/composables/useProbe.ts");
+    const p = useProbe(() => {});
+    await p.openFor({ id: 1, name: "a", status: "active", authMode: "oauth" } as any);
+    eq(p.models.value.length, 12, "模型清单拉全（12 个）");
+    eq(p.visible.value.length, 6, "默认只显示 6 个，先不看花眼");
+    eq(p.hiddenCount.value, 6, "其余折叠");
+    eq(p.selected.value, "gpt-6.2-sol", "自动选中该账号首选模型");
+    p.keyword.value = "6.2-1";
+    eq(p.filtered.value.length, 3, "搜索过滤生效");
+    p.keyword.value = "";
+    p.expanded.value = true;
+    eq(p.visible.value.length, 12, "展开后全显示");
+    const pending = p.test("gpt-6.2-3");
+    ok(p.isProbing("gpt-6.2-3"), "被点的模型按钮有 loading");
+    ok(!p.isProbing("gpt-6.2-4"), "其他模型按钮不被连带 loading");
+    await pending;
+    ok(!p.isProbing("gpt-6.2-3"), "结束后 loading 复位");
+    eq(p.result.value?.ttftMs, 210, "结果里带首字耗时");
+    ok(seen.includes("models.refresh"), "打开弹窗会刷新该账号模型");
+    g.fetch = oldFetch;
+    g.localStorage = oldStorage;
+  }
+
+  console.log("\n[unit] 按账号模型目录（没有全局默认模型）");
+  {
+    const dir = mkTmp("models-");
+    const db2 = openDb2(dir);
+    const svc = new ModelsService(db2, loadConfig({}), { debug() {}, info() {}, warn() {}, error() {} } as any);
+    const bodyA = JSON.stringify({ models: [
+      { slug: "gpt-5.1-codex", display_name: "GPT-5.1 Codex", context_window: 272000 },
+      { slug: "gpt-5.1", display_name: "GPT-5.1", context_window: 400000 }
+    ]});
+    const bodyB = JSON.stringify({ models: [
+      { slug: "gpt-6-astra", display_name: "GPT-6 Astra", context_window: 500000 }
+    ]});
+    saveAccountModels(db2, 1, bodyA, null);
+    saveAccountModels(db2, 2, bodyB, null);
+    eq(svc.slugsFor(1).length, 2, "账号 1 有 2 个模型");
+    eq(svc.slugsFor(2).length, 1, "账号 2 有 1 个模型");
+    eq(svc.preferredFor(2), "gpt-6-astra", "首选模型来自该账号自己的列表");
+    eq(svc.preferredFor(1), "gpt-5.1-codex", "有 codex 字样时优先选它");
+    ok(svc.slugs().includes("gpt-6-astra") && svc.slugs().includes("gpt-5.1"), "并集包含两个账号的模型");
+    eq(svc.listForPanel(2).models[0].slug, "gpt-6-astra", "面板按账号查模型列表");
+    {
+      const pub = svc.publicList();
+      const ids = pub.data.map((m: any) => m.id);
+      ok(ids.includes("gpt-6-astra") && ids.includes("gpt-5.1-codex") && ids.includes("gpt-5.1"),
+        "并集模型出现在 /v1/models（data[] 与 models[] 都在）");
+      ok(pub.models.length === ids.length, "codex 形状与 OpenAI 形状数量一致");
+    }
+    eq(svc.limitFor("gpt-6-astra", 2), 475000, "按账号算上下文窗口（500k × 95%）");
+    eq(svc.limitFor("gpt-6-astra", 1), 0, "账号 1 没有这个模型 → 0");
+    ok(!Object.prototype.hasOwnProperty.call(loadConfig({}), "defaultModel"), "配置里已经没有默认模型这一项");
+    db2.raw.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  console.log("\n[unit] 用量解析（/wham/usage 真实结构）");
+  {
+    const raw = {
+      user_id: "user-CpRmgyk2PaxPVWA4T4YOFHth",
+      account_id: "738c5342-2e3e-487a-a59a-895865ce2d41",
+      email: "momail@vip.qq.com",
+      plan_type: "team",
+      rate_limit: {
+        allowed: true, limit_reached: false,
+        primary_window: { used_percent: 0, limit_window_seconds: 18000, reset_after_seconds: 18000, reset_at: 1796121505 },
+        secondary_window: { used_percent: 0, limit_window_seconds: 604800, reset_after_seconds: 558359, reset_at: 1796661864 }
+      },
+      code_review_rate_limit: null, additional_rate_limits: null,
+      model_usage: { "gpt-6-astra": { available: true, available_at: null, credits_would_enable: false } },
+      credits: { has_credits: false, unlimited: false, overage_limit_reached: false, balance: null },
+      spend_control: { reached: false, individual_limit: null },
+      rate_limit_reached_type: null, promo: null,
+      rate_limit_reset_credits: { available_count: 0, applicable_available_count: 0 }
+    };
+    const u = parseUsageSnapshot(raw, 1796100000);
+    eq(u.planType, "team", "解析套餐类型");
+    eq(u.email, "momail@vip.qq.com", "解析邮箱");
+    eq(u.primary.windowSec, 18000, "主窗口 5 小时（秒）");
+    eq(u.secondary.windowMin, 10080, "次窗口 7 天（分钟）");
+    eq(u.primary.usedPercent, 0, "主窗口已用百分比");
+    eq(u.primary.resetAt, 1796121505, "主窗口重置时间戳");
+    eq(u.allowed, true, "解析 allowed");
+    eq(u.limitReached, false, "解析 limit_reached");
+    eq(u.credits.balance, null, "balance 为 null 时保持 null（不能变成 NaN）");
+    eq(u.credits.hasCredits, false, "解析 has_credits");
+    eq(u.spendControl.reached, false, "解析消费控制");
+    eq(u.resetCredits.availableCount, 0, "解析限流重置券");
+    eq(u.models.length, 1, "解析模型可用性");
+    eq(u.models[0].name, "gpt-6-astra", "模型名");
+    eq(u.models[0].available, true, "模型可用");
+    ok(JSON.stringify(u).includes('"balance":null'), "序列化后 balance 仍是 null 而不是 undefined");
+  }
+
+  console.log("\n[unit] 模型实锤");
+  eq(normalizeModelName("gpt-5.1-codex-latest"), "gpt-5.1-codex", "去掉 -latest");
+  eq(normalizeModelName("gpt-5.1-codex-2026-11-01"), "gpt-5.1-codex", "去掉日期后缀");
+  eq(modelVerdict("gpt-5.1-codex", "gpt-5.1-codex"), "match", "同名 → match");
+  eq(modelVerdict("gpt-5.1-codex", "gpt-5.1-codex-latest"), "variant", "别名 → variant");
+  eq(modelVerdict("gpt-5.1-codex", "gpt-4o-mini"), "mismatch", "降级 → mismatch");
+  eq(modelVerdict("gpt-5.1-codex", ""), "unknown", "空自报 → unknown");
+
+  const audit = new ModelAudit();
+  audit.observe({ type: "response.created", response: { model: "gpt-5.1-codex" } }, "response.created");
+  audit.observe({ type: "response.completed", response: { model: "gpt-4o-mini" } }, "response.completed");
+  eq(audit.model(), "gpt-4o-mini", "终态声明优先");
+  ok(audit.hasConflict(), "声明不一致 → conflict");
+
+  eq(usageFromResponseBody({ usage: { input_tokens: 10, input_tokens_details: { cached_tokens: 4, cache_write_tokens: 2 }, output_tokens: 3, output_tokens_details: { reasoning_tokens: 1 }, total_tokens: 13 } }),
+    { inputTokens: 10, cachedInputTokens: 4, cacheWriteInputTokens: 2, outputTokens: 3, reasoningTokens: 1, totalTokens: 13 }, "六维 usage");
+
+  console.log("[unit] 引擎指纹");
+  const signals = [{ type: "header_prefix" as const, match: ["x-codex-"], required: true }];
+  eq(evaluateEngine({ "x-codex-window-id": "w1" }, null, signals), "engine_ok", "带 x-codex-* → ok");
+  eq(evaluateEngine({ "content-type": "text/event-stream" }, null, signals), "engine_missing", "缺 x-codex-* → missing");
+  eq(evaluateEngine({}, null, [{ type: "body_path" as const, match: ["a.b"], required: false }]), "not_evaluated", "无 required → 不评估");
+
+  console.log("[unit] 错误分类");
+  const rl = classifyFailure(429, JSON.stringify({ error: { type: "usage_limit_reached", code: "usage_limit_reached", resets_at: 1, limit_window_minutes: 300 } }), {});
+  eq(rl.kind, "usage_limit", "429 usage_limit_reached → usage_limit");
+  ok(shouldFailover("rate_limit"), "rate_limit 可换号");
+  ok(!shouldFailover("context"), "context 不换号");
+  eq(cooldownSeconds("cloudflare"), 1800, "CF 冷却 30 分钟");
+  const now = 1000;
+  eq(sealUntil(now + 100, null, now), now + 100, "封印到上游重置时刻");
+  eq(sealUntil(now + 999999, null, now), now + 6 * 3600, "封印封顶 6 小时");
+  eq(classifyFailure(400, JSON.stringify({ error: { code: "context_length_exceeded", message: "x" } }), {}).kind, "context", "400 context → context");
+  eq(classifyFailure(403, "Access blocked by Cloudflare", {}).kind, "cloudflare", "CF 403 → cloudflare");
+
+  console.log("[unit] 转译与 reasoning");
+  const rs = chatToResponses({
+    model: "gpt-5.1-codex",
+    messages: [
+      { role: "system", content: "sys" },
+      { role: "user", content: "hi" },
+      { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "f", arguments: "{\"a\":1}" } }] },
+      { role: "tool", tool_call_id: "call_1", content: "42" }
+    ],
+    tools: [{ type: "function", function: { name: "f", description: "d", parameters: { type: "object" } } }],
+    tool_choice: { type: "function", function: { name: "f" } },
+    max_tokens: 128,
+    reasoning_effort: "medium"
+  }, { defaultModel: "x" });
+  eq(rs.model, "gpt-5.1-codex", "model 透传");
+  eq(rs.input.length, 4, "messages → 4 个 input item");
+  eq(rs.input[3].type, "function_call_output", "tool 消息 → function_call_output");
+  eq(rs.tools[0].name, "f", "tools 摊平");
+  eq(rs.tool_choice, { type: "function", name: "f" }, "tool_choice 映射");
+  eq(rs.max_output_tokens, 128, "max_tokens → max_output_tokens");
+  eq(rs.reasoning, { effort: "medium" }, "reasoning_effort 映射");
+  eq(rs.store, false, "store 恒 false");
+  ok(typeof rs.prompt_cache_key === "string" && rs.prompt_cache_key.startsWith("cgw_"), "派生 prompt_cache_key");
+
+  const body = { input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "x" }] }, { type: "reasoning", encrypted_content: "abc" }, { type: "function_call", call_id: "c", name: "f", arguments: "{}" }] };
+  ok(hasReasoningItems(body), "识别 reasoning 项");
+  eq(stripReasoningItems(body).removed, 1, "剔除 1 个 reasoning 项");
+  eq(body.input.length, 2, "工具项保留");
+  ok(estimateInputTokens({ input: [{ type: "message", content: [{ type: "input_text", text: "hello world" }] }] }) > 0, "token 估算 > 0");
+
+  console.log("[unit] 指纹对齐（rustls / codex 0.172.0）");
+  const def = loadConfig({});
+  eq(def.fingerprintUaVersion, CODEX_CLI_VERSION, "UA 版本对齐 npm @openai/codex 最新版");
+  ok(CODEX_CLI_VERSION === "0.172.0", "版本常量是 0.172.0");
+  eq(def.transportAlpn, RUSTLS_ALPN, "ALPN 默认 h2,http/1.1（reqwest 默认）");
+  eq(def.tlsEcdhCurve, RUSTLS_ECDH_GROUPS, "ECDH 组顺序对齐 rustls");
+  eq(def.tlsSigalgs, RUSTLS_SIGALGS, "签名算法顺序对齐 rustls");
+  eq(def.tlsCiphers, RUSTLS_CIPHERS, "套件表对齐 rustls 顺序");
+  const suiteList = def.tlsCiphers.split(":");
+  ok(suiteList[0] === "TLS_AES_256_GCM_SHA384", "TLS1.3 首选 AES256-GCM");
+  ok(suiteList[3] === "ECDHE-ECDSA-AES256-GCM-SHA384", "TLS1.2 段先 ECDSA");
+  ok(!suiteList.some((s) => /CBC|SHA1|3DES|RC4/.test(s)), "不含 CBC/SHA1/3DS/RC4 老套件");
+  ok(def.tlsEcdhCurve.startsWith("X25519MLKEM768"), "混合后量子组排第一（与 rustls 默认一致）");
+  ok(CODEX_ACCEPT_ENCODING === "gzip, zstd", "accept-encoding 只有 gzip,zstd（reqwest 只开了这两个 feature）");
+
+  console.log("[unit] OAuth 授权流程（对齐 codex build_authorize_url）");
+  const authUrl = buildAuthorizeUrl(loadConfig({}), { challenge: "CH" }, "ST", "http://127.0.0.1:1455/auth/callback");
+  const au = new URL(authUrl);
+  eq(au.searchParams.get("response_type"), "code", "OAuth response_type=code");
+  ok(au.searchParams.get("client_id") === "app_EMoamEEZ73f0CkXaXp7hrann", "OAuth client_id 是官方 Codex CLI");
+  ok((au.searchParams.get("scope") ?? "").includes("offline_access"), "OAuth 带 scope（缺了会 invalid_grant）");
+  ok((au.searchParams.get("scope") ?? "").includes("openid"), "OAuth scope 含 openid");
+  eq(au.searchParams.get("code_challenge_method"), "S256", "OAuth 用 PKCE S256");
+  eq(au.searchParams.get("redirect_uri"), "http://127.0.0.1:1455/auth/callback", "OAuth redirect_uri 与官方一致");
+  eq(au.searchParams.get("codex_cli_simplified_flow"), "true", "OAuth 带 codex_cli_simplified_flow");
+  eq(au.searchParams.get("originator"), "codex_cli_rs", "OAuth 带 originator");
+  ok(/地区|Country/.test(friendlyOAuthError(new Error("403 Country, region, or territory not supported"))), "地区封锁有人话提示");
+
+  console.log("[unit] config.yaml 与热更新边界");
+  {
+    const dir = mkTmp("cfg-");
+    const file = path.join(dir, "config.yaml");
+    const created = ensureConfigFile(file, loadConfig({}));
+    ok(created, "首次启动会生成 config.yaml");
+    ok(!ensureConfigFile(file, loadConfig({})), "已有 config.yaml 不会覆盖");
+    const loaded = loadConfigFile(file);
+    ok(loaded.exists && !loaded.error, "生成的 config.yaml 能被 YAML 解析");
+    ok(!!loaded.env.UPSTREAM_PROXY || loaded.values.upstreamProxy === "", "hot 段可映射到内部配置");
+    const cfgFromFile = loadConfig({ ...loaded.env, UPSTREAM_PROXY: "http://127.0.0.1:10808", PORT: "9999" });
+    eq(cfgFromFile.port, 9999, "环境变量优先于文件（restart 项）");
+    ok(writeHotValueToFile(file, "upstreamProxy", "socks5h://127.0.0.1:1080"), "热更新能回写 config.yaml");
+    ok(fs.readFileSync(file, "utf8").includes('upstreamProxy: "socks5h://127.0.0.1:1080"'), "回写内容正确");
+    ok(isHotKey("upstreamProxy") && !isHotKey("transportAlpn"), "upstreamProxy 可热改、transportAlpn 需要重启");
+    const overlap = (HOT_KEYS as readonly string[]).filter((k) => (RESTART_KEYS as readonly string[]).includes(k));
+    eq(overlap.length, 0, "hot 与 restart 两类键不重叠");
+    /* 死代理必须失败：这里锁死"配了代理却偷偷直连"这个回归 */
+    let leaked = false;
+    try {
+      await requestBuffer("https://auth.openai.com/cdn-cgi/trace", {
+        cfg: loadConfig({ UPSTREAM_PROXY: "http://127.0.0.1:9", UPSTREAM_ALPN: "http/1.1" }), timeoutMs: 3000
+      });
+      leaked = true;
+    } catch { leaked = false; }
+    ok(!leaked, "死代理会真的失败（不会静默直连）");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  console.log("[unit] 请求规范化（防被识别为反代）");
+  const dirty: HeaderPair[] = [
+    { name: "authorization", value: "Bearer sk-cgw-x" },
+    { name: "content-type", value: "application/json" },
+    { name: "x-stainless-lang", value: "js" },
+    { name: "x-stainless-os", value: "Windows" },
+    { name: "accept-language", value: "zh-CN" },
+    { name: "referer", value: "http://127.0.0.1:8787/" },
+    { name: "sec-fetch-mode", value: "cors" },
+    { name: "session-id", value: "s1" },
+    { name: "x-codex-window-id", value: "w1" }
+  ];
+  const canon = normalizeHeaders(dirty, "canonical");
+  ok(!canon.pairs.some((p) => p.name.toLowerCase() === "x-stainless-lang"), "canonical 剥掉 x-stainless-*");
+  ok(!canon.pairs.some((p) => p.name.toLowerCase() === "accept-language"), "canonical 剥掉 accept-language");
+  ok(!canon.pairs.some((p) => p.name.toLowerCase() === "referer"), "canonical 剥掉 referer");
+  ok(!canon.pairs.some((p) => p.name.toLowerCase() === "sec-fetch-mode"), "canonical 剥掉 sec-fetch-*");
+  ok(canon.pairs.some((p) => p.name === "session-id"), "canonical 保留 session-id");
+  ok(canon.pairs.some((p) => p.name === "x-codex-window-id"), "canonical 保留 x-codex-*");
+  ok(canon.pairs.some((p) => p.name.toLowerCase() === "accept-encoding"), "canonical 补 accept-encoding");
+  const union = normalizeHeaders(dirty, "union");
+  ok(union.pairs.some((p) => p.name.toLowerCase() === "x-stainless-lang") === false, "union 也挡 SDK 痕迹");
+
+  const chatty = {
+    model: "gpt-5.1-codex", stream: true, store: true,
+    messages: [{ role: "user", content: "hi" }],
+    temperature: 0.2, max_tokens: 10, presence_penalty: 0.1,
+    input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }]
+  };
+  const nb = normalizeBody(chatty, { mode: "canonical", hasReasoning: false });
+  eq(nb.body.store, false, "store 强制 false");
+  ok(!("messages" in nb.body), "去掉 chat 专有字段 messages");
+  ok(!("max_tokens" in nb.body), "去掉 max_tokens");
+  ok(!("presence_penalty" in nb.body), "去掉 presence_penalty");
+  eq(nb.body.tool_choice, "auto", "tool_choice 补 auto");
+  ok((nb.body.include ?? []).includes("reasoning.encrypted_content"), "include 必带 reasoning.encrypted_content");
+  ok(typeof promptFingerprint(nb.body, "gpt-5.1-codex") === "string", "prompt 指纹可算");
+
+  const trace = parseTrace("fl=1\nip=1.2.3.4\nloc=SG\ncolo=SIN\nwarp=off\ngateway=off\ntls=TLSv1.3\nhttp=http/1.1\n", "chatgpt.com");
+  eq(trace.ip, "1.2.3.4", "trace 解析 ip");
+  eq(trace.loc, "SG", "trace 解析 loc");
+  eq(trace.colo, "SIN", "trace 解析 colo");
+  eq(trace.warp, "off", "trace 解析 warp");
+
+  console.log("[unit] 守卫与代理");
+  const cfg = loadConfig({ GUARD_REQUIRE: "user-agent,originator", HEADER_MODE: "union" });
+  ok(loadConfig({}).headerMode === "canonical", "默认头模式是 canonical");
+  const good: HeaderPair[] = [{ name: "user-agent", value: "codex_cli_rs/0.9.0 (Windows 11; x86_64) vscode/1.104.0" }, { name: "originator", value: "codex_cli_rs" }];
+  ok(checkIdentity(good, cfg).ok, "真 codex 头通过");
+  ok(!checkIdentity([{ name: "originator", value: "codex_cli_rs" }], cfg).ok, "缺 UA 拒绝");
+  const injected: HeaderPair[] = [];
+  const ids = injectProtocol(injected, cfg, "seed", "", "");
+  ok(!!injected.find((p) => p.name === "session-id"), "注入 session-id");
+  ok(!!injected.find((p) => p.name === "session_id"), "union 模式补老命名");
+  ok(injected.find((p) => p.name === "x-client-request-id")?.value === ids.threadId, "x-client-request-id = thread-id");
+
+  eq(parseProxyUrl("socks5h://u:p@127.0.0.1:1080")?.protocol, "socks5h", "socks5h 解析");
+  eq(parseProxyUrl("http://127.0.0.1:8080")?.port, 8080, "http 代理端口");
+  eq(parseProxyUrl("") === null, true, "空代理");
+}
+
+async function smokeTests(): Promise<void> {
+  console.log("\n[smoke] 端到端");
+  const tmp = mkTmp("cgw-");
+  const mock = await startMock();
+  const app = await createApp({
+    PORT: "0", HOST: "127.0.0.1", DATA_DIR: tmp, UPSTREAM_BASE: mock.url,
+    IP_CHECK: "off", ADMIN_TOKEN: "adm_test", CG_ENV_FILE: "", CG_CONFIG: path.join(TMPBASE, "test-config.yaml"), LOG_LEVEL: "error",
+    PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999",
+    FINGERPRINT_UA_VERSION: "0.9.0", MODEL_VALIDATION: "strict"
+  });
+  const base = "http://" + (await app.listen(0, "127.0.0.1"));
+
+  const admin = { "x-admin-token": "adm_test", "content-type": "application/json" };
+  let r = await fetch(base + "/panel/api?action=account.create", { method: "POST", headers: admin, body: JSON.stringify({ apiKey: "sk-upstream-test" }) });
+  const acc1 = await r.json();
+  ok(!!acc1.ok, "面板建 API Key 账号");
+
+  r = await fetch(base + "/panel/api?action=key.create", { method: "POST", headers: admin, body: JSON.stringify({ name: "t", modelAllow: ["gpt-5.1-codex", "gpt-image-1"] }) });
+  const key = await r.json();
+  ok(typeof key.key === "string" && key.key.startsWith("sk-cgw-"), "面板签发 Key");
+
+  // 面板的生图自检接口：真发一次 /images/generations
+  r = await fetch(base + "/panel/api?action=image.test", {
+    method: "POST", headers: admin, body: JSON.stringify({ model: "gpt-image-1" })
+  });
+  const imgOk = await r.json();
+  ok(imgOk.ok === true, "生图自检接口通过（模型 id 与账号权限都对）");
+  eq(imgOk.format, "png", "自检拿到 png");
+  ok(imgOk.bytes > 50, "自检拿到真实图片字节");
+  // 允许清单内但上游不支持的模型：转发出去，由上游拒绝，错误要说人话
+  r = await fetch(base + "/panel/api?action=image.test", {
+    method: "POST", headers: admin, body: JSON.stringify({ model: "gpt-image-2" })
+  });
+  const imgBad = await r.json();
+  ok(imgBad.ok === false, "上游不认的模型 → 自检失败");
+  ok(/生图模型|HTTP 404/.test(String(imgBad.message)), "错误信息可读：" + String(imgBad.message).slice(0, 40));
+
+  // 不在允许清单里的模型：网关直接拒，不转发
+  r = await fetch(base + "/panel/api?action=image.test", {
+    method: "POST", headers: admin, body: JSON.stringify({ model: "gpt-image-9" })
+  });
+  const imgReject = await r.json();
+  eq(r.status, 400, "不在白名单的模型 → 400");
+  eq(imgReject.error?.code, "model_not_available", "错误码 model_not_available（不转发给上游）");
+
+  // 白名单：多选数组直接落库
+  r = await fetch(base + "/panel/api?action=key.create", {
+    method: "POST", headers: admin,
+    body: JSON.stringify({ name: "multi", modelAllow: ["gpt-5.1-codex", "gpt-5.1", "gpt-image-1"] })
+  });
+  const multi = await r.json();
+  ok(typeof multi.key === "string", "签发带多模型白名单的 Key");
+  r = await fetch(base + "/panel/api?action=keys", { headers: admin });
+  const keyList = await r.json();
+  const multiRow = (keyList.keys ?? []).find((k2: any) => k2.id === multi.id);
+  eq((multiRow?.modelAllow ?? []).length, 3, "Key 白名单支持多模型（3 个）");
+
+  const clientHeaders = {
+    authorization: "Bearer " + key.key,
+    "user-agent": "codex_cli_rs/0.9.0 (Windows 11; x86_64) vscode/1.104.0",
+    originator: "codex_cli_rs",
+    "content-type": "application/json",
+    accept: "text/event-stream"
+  };
+
+  // 守卫：缺身份头 → 400
+  r = await fetch(base + "/v1/responses", {
+    method: "POST",
+    headers: { authorization: "Bearer " + key.key, "content-type": "application/json" },
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [] })
+  });
+  const guardBody = await r.json();
+  eq(r.status, 400, "缺指纹头 → 400");
+  eq(guardBody.error.code, "invalid_client_identity", "错误码 invalid_client_identity");
+
+  // /v1/responses 主流程
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, store: false, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }], include: ["reasoning.encrypted_content"] })
+  });
+  const sse = await r.text();
+  eq(r.status, 200, "responses 200");
+  ok(sse.includes("response.completed"), "SSE 透传 completed 事件");
+  ok(sse.includes('"delta":"hello "') && sse.includes('"delta":"world"'), "SSE 文本增量透传（逐字节保真）");
+  ok(r.headers.get("x-codex-turn-state") === "ts_mock_1", "透传 turn-state 头");
+
+  await new Promise((res2) => setTimeout(res2, 150));
+
+  // 模型目录（codex 形状 + OpenAI 形状）
+  r = await fetch(base + "/v1/models?client_version=0.9.0", { headers: { authorization: "Bearer " + key.key } });
+  const mcodex = await r.json();
+  ok(Array.isArray(mcodex.models) && mcodex.models.length === 2, "codex 形状 {models:[…]}");
+  r = await fetch(base + "/v1/models", { headers: { authorization: "Bearer " + key.key } });
+  const mlist = await r.json();
+  eq(mlist.object, "list", "OpenAI 形状 object=list");
+  ok(mlist.data[0].id === "gpt-5.1-codex", "模型 id");
+  ok(mlist.data[0].context_window === 272000, "带 context_window");
+
+  // 模型目录按账号 + 探活（上游强制流式）
+  r = await fetch(base + "/panel/api?action=models.refresh", { method: "POST", headers: admin, body: JSON.stringify({ accountId: acc1.id }) });
+  const mr = await r.json();
+  ok(mr.ok === true && mr.models.models.length === 2, "按账号拉模型目录");
+  ok(typeof mr.tookMs === "number", "模型刷新返回耗时");
+  r = await fetch(base + "/panel/api?action=models&accountId=" + acc1.id, { headers: admin });
+  const ml2 = await r.json();
+  eq(ml2.models[0].slug, "gpt-5.1-codex", "面板模型列表来自该账号");
+  ok(ml2.models[0].maxContextWindow === 272000, "模型列表带上限上下文");
+  r = await fetch(base + "/panel/api?action=account.probe", { method: "POST", headers: admin, body: JSON.stringify({ id: acc1.id }) });
+  const pr1 = await r.json();
+  ok(pr1.ok === true, "探活（流式）通过");
+  eq(pr1.status, 200, "探活 HTTP 200");
+  ok(pr1.model === "gpt-5.1-codex", "探活默认用该账号首选模型（不再有全局默认模型）");
+  ok(typeof pr1.ttftMs === "number" && pr1.ttftMs >= 0, "探活记录首字耗时");
+  ok(pr1.servedModel === "gpt-5.1-codex", "探活读到上游自报模型");
+  const probeHit = mock.hits.filter((h: any) => /Calculate and respond/.test(h.body ?? "")).pop();
+  ok(probeHit !== undefined && JSON.parse(probeHit.body).stream === true, "探活请求带 stream:true（否则上游 400）");
+  r = await fetch(base + "/panel/api?action=account.probe", { method: "POST", headers: admin, body: JSON.stringify({ id: acc1.id, model: "gpt-not-exist" }) });
+  const pr2 = await r.json();
+  eq(pr2.error.code, "model_not_available", "测一个不在列表里的模型 → 拒绝");
+
+  // 生图
+  r = await fetch(base + "/v1/images/generations", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-image-1", prompt: "a cat", size: "1024x1024" })
+  });
+  const img = await r.json();
+  eq(r.status, 200, "生图 200");
+  ok(typeof img.data?.[0]?.b64_json === "string", "生图返回 b64_json");
+  eq(r.headers.get("x-codex-imagegen-request-id"), "imggen_mock_1", "透传 imagegen request id");
+
+  // chat completions（非流式）
+  r = await fetch(base + "/v1/chat/completions", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", messages: [{ role: "user", content: "hi" }] })
+  });
+  const chat = await r.json();
+  eq(r.status, 200, "chat 200");
+  eq(chat.choices[0].message.content, "4", "chat 文本合成（非流式走 mock 的 JSON 分支）");
+  ok(chat.usage.prompt_tokens === 11 && chat.usage.completion_tokens === 2, "chat usage 映射");
+
+  // chat completions（流式）
+  r = await fetch(base + "/v1/chat/completions", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, messages: [{ role: "user", content: "hi" }] })
+  });
+  const chatStream = await r.text();
+  ok(chatStream.includes("chat.completion.chunk"), "chat 流式 chunk");
+  ok(chatStream.includes("[DONE]"), "chat 流式 DONE");
+
+  // 会话粘性：同 session 两次请求都落到同一个号
+  const stickyHeaders = { ...clientHeaders, "thread-id": "thread-abc", "session-id": "sess-abc" };
+  await fetch(base + "/v1/responses", { method: "POST", headers: stickyHeaders, body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [] }) }).then((x) => x.text());
+  await fetch(base + "/v1/responses", { method: "POST", headers: stickyHeaders, body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [{ type: "reasoning", encrypted_content: "x" }] }) }).then((x) => x.text());
+  r = await fetch(base + "/panel/api?action=sticky", { headers: admin });
+  const sticky = await r.json();
+  ok(sticky.bindings.length >= 1, "会话已绑定账号");
+
+  // 请求日志与实锤字段
+  r = await fetch(base + "/panel/api?action=logs&limit=50", { headers: admin });
+  const logs = await r.json();
+  ok(logs.logs.length >= 4, "请求日志已落库");
+  const ok1 = logs.logs.find((l: any) => l.protocol === "responses" && l.outcome === "ok");
+  ok(!!ok1, "有成功的 responses 日志");
+  eq(ok1.modelAudit, "match", "实锤 verdict=match");
+  ok(ok1.inputTokens === 100 && ok1.outputTokens === 12, "六维 usage 落库");
+  ok(ok1.engineOk === 1, "引擎信号命中（x-codex-*）");
+
+  // 请求规范化：第三方 SDK 的头/字段不会漏到上游
+  r = await fetch(base + "/v1/responses", {
+    method: "POST",
+    headers: {
+      ...clientHeaders,
+      "x-stainless-lang": "js",
+      "x-stainless-os": "Windows",
+      "accept-language": "zh-CN",
+      referer: "http://127.0.0.1/"
+    },
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, store: true, messages: [{ role: "user", content: "hi" }], temperature: 0.3, input: [] })
+  });
+  await r.text();
+  const lastHit = mock.hits.filter((x: any) => x.method === "POST" && x.path === "/responses").pop();
+  ok(!lastHit.headers["x-stainless-lang"] && !lastHit.headers["accept-language"] && !lastHit.headers["referer"], "上游看不到 SDK 痕迹头");
+  ok(lastHit.headers["originator"] === "codex_cli_rs", "上游看到 originator");
+  ok(lastHit.headers["session-id"] && lastHit.headers["thread-id"], "上游看到会话头");
+  eq(lastHit.headers["accept-encoding"], CODEX_ACCEPT_ENCODING, "上游收到 accept-encoding: gzip, zstd");
+  const sentBody = JSON.parse(lastHit.body);
+  eq(sentBody.store, false, "上游收到 store=false（客户端写了 true）");
+  ok(!("messages" in sentBody), "上游收不到 chat 字段");
+  eq(sentBody.tool_choice, "auto", "上游收到 tool_choice=auto");
+  ok((sentBody.include ?? []).includes("reasoning.encrypted_content"), "上游收到 include=reasoning.encrypted_content");
+
+  // 面板概览
+  r = await fetch(base + "/panel/api?action=overview", { headers: admin });
+  const ov = await r.json();
+  ok(ov.accounts.total === 1 && ov.keys >= 1, "概览统计（账号 1 个，Key 至少 1 个，含多模型白名单那条）");
+
+  await app.close();
+  await mock.close();
+
+  // 掺水场景：上游谎报 gpt-4o-mini
+  const tmp2 = mkTmp("cgw2-");
+  const mock2 = await startMock({ downgradeTo: "gpt-4o-mini" });
+  const app2 = await createApp({
+    PORT: "0", HOST: "127.0.0.1", DATA_DIR: tmp2, UPSTREAM_BASE: mock2.url,
+    IP_CHECK: "off", ADMIN_TOKEN: "adm_test", CG_ENV_FILE: "", CG_CONFIG: path.join(TMPBASE, "test-config.yaml"), LOG_LEVEL: "error",
+    PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999", FINGERPRINT_UA_VERSION: "0.9.0"
+  });
+  const base2 = "http://" + (await app2.listen(0, "127.0.0.1"));
+  await fetch(base2 + "/panel/api?action=account.create", { method: "POST", headers: admin, body: JSON.stringify({ apiKey: "sk-up" }) });
+  r = await fetch(base2 + "/panel/api?action=key.create", { method: "POST", headers: admin, body: JSON.stringify({ name: "t" }) });
+  const key2 = await r.json();
+  await fetch(base2 + "/v1/responses", {
+    method: "POST", headers: { ...clientHeaders, authorization: "Bearer " + key2.key },
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [] })
+  }).then((x) => x.text());
+  await new Promise((r3) => setTimeout(r3, 150));
+  r = await fetch(base2 + "/panel/api?action=logs&audit=mismatch", { headers: admin });
+  const mm = await r.json();
+  ok(mm.logs.length === 1 && mm.logs[0].responseModel === "gpt-4o-mini", "掺水被识别为 mismatch");
+
+  await app2.close();
+  await mock2.close();
+
+  // 额度耗尽 → 封印
+  const tmp3 = mkTmp("cgw3-");
+  const mock3 = await startMock({ failStatus: 429 });
+  const app3 = await createApp({
+    PORT: "0", HOST: "127.0.0.1", DATA_DIR: tmp3, UPSTREAM_BASE: mock3.url,
+    IP_CHECK: "off", ADMIN_TOKEN: "adm_test", CG_ENV_FILE: "", CG_CONFIG: path.join(TMPBASE, "test-config.yaml"), LOG_LEVEL: "error",
+    PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999", FINGERPRINT_UA_VERSION: "0.9.0"
+  });
+  const base3 = "http://" + (await app3.listen(0, "127.0.0.1"));
+  await fetch(base3 + "/panel/api?action=account.create", { method: "POST", headers: admin, body: JSON.stringify({ apiKey: "sk-up" }) });
+  r = await fetch(base3 + "/panel/api?action=key.create", { method: "POST", headers: admin, body: JSON.stringify({ name: "t" }) });
+  const key3 = await r.json();
+  r = await fetch(base3 + "/v1/responses", {
+    method: "POST", headers: { ...clientHeaders, authorization: "Bearer " + key3.key },
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [] })
+  });
+  await r.text();
+  r = await fetch(base3 + "/panel/api?action=accounts", { headers: admin });
+  const accs = await r.json();
+  eq(accs.accounts[0].status, "exhausted", "429 usage_limit_reached → 封印");
+
+  await app3.close();
+  await mock3.close();
+}
+
+export async function runAll(): Promise<{ pass: number; fail: number; failures: string[] }> {
+  console.log("CodexGate 测试开始");
+  await renderStaticChecks(ok, eq);
+  await unitTests();
+  await smokeTests();
+  console.log("\n结果：通过 " + pass + " / 失败 " + fail);
+  return { pass, fail, failures };
+}
+
+if ((import.meta as any).main) {
+  runAll().then((r) => process.exit(r.fail ? 1 : 0)).catch((e) => { console.error(e); process.exit(1); });
+}

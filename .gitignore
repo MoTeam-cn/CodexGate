@@ -1,0 +1,16 @@
+node_modules
+apps/node_modules
+apps/web/node_modules
+apps/web/dist
+apps/.tmp
+tools/rustls-transport/target
+data
+*.log
+.env
+dist
+
+# 运行时产物
+apps/config.yaml
+apps/config.example.yaml.bak
+apps/data
+apps/server.log

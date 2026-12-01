@@ -1,0 +1,64 @@
+# CodexGate 配置
+#
+# 分两类：
+#   hot      —— 面板「设置」里可以直接改，保存后立即生效（也会落库，重启仍生效）
+#   restart  —— 必须改这个文件然后重启进程
+#
+# 面板改过的 hot 值写在数据库里，优先级高于本文件；把对应项删掉即可回到文件里的值。
+
+hot:
+  # 出站代理，支持 http:// / https:// / socks5:// / socks5h://
+  # 注意：socks5 走「域名直连代理解析」（等同 socks5h 语义），避免本地 DNS 泄漏
+  upstreamProxy: ""
+  upstreamBase: "https://chatgpt.com/backend-api/codex"
+  guardMode: "strict"              # strict | lenient | off
+  headerMode: "canonical"            # canonical | union | off
+  bodyNormalize: "canonical"      # canonical | off
+  fingerprintMode: "off"  # off | device | session | full
+  reasoningConflict: "strict"  # strict | strip | off
+  telemetryInspect: "strip"    # block | strip | log | off
+  injectMissing: false
+  modelValidation: "strict"      # strict | off
+  contextGuard: "block"            # block | log | off
+  contextHeadroom: 0.1
+  imageModel: "gpt-image-1"
+  imageModels: "gpt-image-2,gpt-image-1.5,gpt-image-1"   # 允许转发的生图模型（不在 /models 里，只能显式列）
+  modelAuditMode: "log"        # log | block | off
+  modelAuditAlertPct: 20
+  egressBlockLoc: ["CN", "IR", "KP", "SY", "CU"]
+  ipCheckMode: "block"              # off | warn | block
+  probeEnabled: false
+  probeIntervalSec: 300
+  sessionStickyTtlSec: 86400
+  upstreamTimeoutMs: 600000
+
+restart:
+  port: 8787
+  host: "0.0.0.0"
+  publicUrl: ""
+  dataDir: "C:/Users/XiaoMo/Desktop/Tools/Common/data"
+  adminToken: ""                             # 留空 = 首次启动自动生成并打印一次
+  oauthCallbackPort: 1455
+  logLevel: "info"
+  # 传输层指纹（改这些必须重启）
+  transportAlpn: "h2,http/1.1"
+  tlsMin: "TLSv1.2"
+  tlsMax: "TLSv1.3"
+  tlsCiphers: ""                             # 留空 = 内置 rustls 顺序；default = Node 默认
+  tlsEcdhCurve: "X25519MLKEM768:X25519:P-256:P-384"
+  tlsSigalgs: ""                             # 留空 = 内置 rustls 签名算法顺序
+  proxyTls: "off"                # off | terminated（rustls 边车）
+  maxSockets: 32
+  sseIdleTimeoutMs: 300000
+  imageTimeoutMs: 900000
+  maxBodyBytes: 33554432
+  fingerprintOriginator: "codex_cli_rs"
+  fingerprintUaVersion: "0.172.0"
+  fingerprintOs: "Windows 11"
+  fingerprintArch: "x86_64"
+  fingerprintTerm: "vscode/1.104.0"
+  guardRequire: [user-agent, originator]
+  tokenAutoRefresh: true
+  tokenRefreshIntervalSec: 60
+  tokenRefreshLeadSec: 300
+  usagePollSec: 900

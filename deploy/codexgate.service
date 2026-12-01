@@ -1,0 +1,15 @@
+[Unit]
+Description=CodexGate (Codex pool gateway)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/codex-gateway/apps
+ExecStart=/usr/bin/node server/index.ts
+Restart=always
+RestartSec=3
+EnvironmentFile=-/opt/codex-gateway/.env
+
+[Install]
+WantedBy=multi-user.target

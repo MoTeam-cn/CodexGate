@@ -1,0 +1,34 @@
+services:
+  codexgate:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: codexgate:latest
+    container_name: codexgate
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - codexgate-data:/data
+    env_file:
+      - ../.env
+    environment:
+      DATA_DIR: /data
+      HOST: 0.0.0.0
+      PORT: "8787"
+
+  # 可选：rustls 出口边车（ClientHello 与 codex 同源）
+  # 启用后把 .env 里写成 UPSTREAM_PROXY=http://rustls-transport:8899 且 UPSTREAM_PROXY_TLS=terminated
+  rustls-transport:
+    image: rust:1-slim
+    working_dir: /src
+    command: ["sh", "-c", "cargo build --release && ./target/release/codexgate-rustls-transport"]
+    environment:
+      LISTEN: 0.0.0.0:8899
+      ALPN: "h2,http/1.1"
+    volumes:
+      - ../tools/rustls-transport:/src
+    profiles: ["rustls"]
+
+volumes:
+  codexgate-data:

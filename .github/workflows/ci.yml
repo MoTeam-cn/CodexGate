@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: 后端依赖
+        run: npm install --no-audit --no-fund
+      - name: 前端构建
+        run: |
+          npm --prefix web install --no-audit --no-fund
+          npm --prefix web run build
+      - name: 测试（静态 + 单元 + 端到端）
+        run: node test/run-all.ts
+      - name: 启动冒烟
+        run: |
+          IP_CHECK=off PORT=8899 ADMIN_TOKEN=ci DATA_DIR=./.ci-data node server/index.ts > server.log 2>&1 &
+          sleep 3
+          curl -fsS http://127.0.0.1:8899/healthz
+          curl -fsS http://127.0.0.1:8899/panel | grep -q CodexGate

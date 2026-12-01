@@ -1,0 +1,29 @@
+{
+  "name": "codexgate",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenAI Codex 号池网关（Fastify 5 插件化 + Vue 3）：OAuth/API Key 聚合成 Responses API，指纹按 rustls 对齐，带模型实锤与生图",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node server/index.ts",
+    "dev": "node --watch server/index.ts",
+    "test": "node test/run-all.ts",
+    "web:install": "npm --prefix web install",
+    "web:build": "npm --prefix web run build",
+    "web:dev": "npm --prefix web run dev",
+    "build": "npm run web:build",
+    "fromzero": "npm install && npm run web:install && npm run web:build"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "fastify-plugin": "^6.0.1",
+    "@fastify/static": "^11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^7.0.2"
+  }
+}

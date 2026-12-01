@@ -1,0 +1,169 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { newRequestId, sessionKeyOf } from "../ids.ts";
+import { readJson } from "../http/body.ts";
+import { sendError, sendJson } from "../http/respond.ts";
+import { buildOutboundHeaders, pairsToObject } from "../upstream/headers.ts";
+import { callUpstream, readBody } from "../upstream/request.ts";
+import { readDecoded } from "../upstream/decode.ts";
+import { responsesUrlForBase } from "../oauth.ts";
+import { rawHeaderPairs, nowSec, truncate, headerValue } from "../utils.ts";
+import { classifyFailure } from "../pool/exhaustion.ts";
+import { chatToResponses } from "../translate/chat-to-responses.ts";
+import { translateFrame, responseToChat, newState } from "../translate/responses-to-chat.ts";
+import { ModelAudit, modelVerdict, usageFromResponseBody } from "../audit/model-audit.ts";
+import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
+import { today } from "../store/keys.ts";
+import type { AppContext } from "../context.ts";
+
+/** /v1/chat/completions：给只认 chat 协议的客户端用；内部一律走 Responses */
+export async function handleChat(ctx: AppContext, req: IncomingMessage, res: ServerResponse, auth: any): Promise<void> {
+  const { cfg, db, log, scheduler } = ctx;
+  const reqId = newRequestId();
+  const started = Date.now();
+  const key = auth.apiKey;
+  const clientPairs = rawHeaderPairs(req.rawHeaders);
+
+  let chatReq: any;
+  try {
+    chatReq = await readJson(req, cfg.maxBodyBytes);
+  } catch (e: any) {
+    sendError(res, { status: 400, code: "invalid_json", requestId: reqId, message: e.message });
+    return;
+  }
+
+  const fallbackModel = ctx.models.firstSlug();
+  const model = String(chatReq.model ?? fallbackModel);
+  if (cfg.modelDisabled.includes(model)) {
+    sendError(res, { status: 404, code: "model_not_found", requestId: reqId, message: "模型 " + model + " 已被网关隐藏" });
+    return;
+  }
+  if (key && key.modelAllow.length && !key.modelAllow.includes(model)) {
+    sendError(res, { status: 403, code: "model_not_allowed", requestId: reqId, message: "该 Key 不允许使用模型 " + model });
+    return;
+  }
+
+  const sessionKey = sessionKeyOf({
+    threadId: headerValue(req.headers["thread-id"] as any),
+    sessionId: headerValue(req.headers["session-id"] as any) || headerValue(req.headers["x-session-id"] as any),
+    promptCacheKey: "",
+    apiKeyId: key?.id ?? 0
+  });
+
+  const rsBody = chatToResponses(chatReq, { defaultModel: fallbackModel });
+  const pick = scheduler.pick({ sessionKey: sessionKey.key, kind: sessionKey.kind, exclude: new Set(), keyMode: key?.reasoningConflict ?? null, model });
+  if (!pick.account) {
+    sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
+    return;
+  }
+  const account = await ctx.credentials.ensure(pick.account.id).catch(() => null);
+  if (!account) {
+    sendError(res, { status: 502, code: "credential_unavailable", type: "server_error", requestId: reqId, message: "账号凭据不可用" });
+    return;
+  }
+
+  const built = buildOutboundHeaders({
+    cfg, db, key, account, clientPairs, sessionKey: sessionKey.key, body: rsBody,
+    passthrough: !!(key && key.passthroughKey)
+  });
+  const headers = pairsToObject(built.pairs);
+
+  let upstream;
+  try {
+    upstream = await callUpstream(cfg, responsesUrlForBase(cfg.upstreamBase), {
+      method: "POST", headers, body: Buffer.from(JSON.stringify(rsBody)), timeoutMs: cfg.upstreamTimeoutMs
+    });
+  } catch (e: any) {
+    sendError(res, { status: 502, code: "upstream_unreachable", type: "server_error", requestId: reqId, message: e.message });
+    return;
+  }
+
+  if (upstream.status !== 200) {
+    const buf = await readDecoded(upstream.stream, upstream.headers, 1024 * 1024);
+    const text = buf.toString("utf8");
+    const fail = classifyFailure(upstream.status, text, upstream.headers);
+    insertRequestLog(db, {
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model, accountId: account.id, keyId: key?.id ?? null,
+      status: upstream.status, outcome: "upstream_error", errorCode: fail.code || fail.kind,
+      latencyMs: Date.now() - started, clientIp: String(req.socket.remoteAddress ?? ""),
+      userAgent: headerValue(req.headers["user-agent"]), detail: truncate(text, 600)
+    });
+    sendError(res, { status: upstream.status, code: fail.code || fail.kind, type: "upstream_error", requestId: reqId, message: fail.message || truncate(text, 300) });
+    return;
+  }
+
+  if (rsBody.stream !== true) {
+    const buf = await readDecoded(upstream.stream, upstream.headers, 32 * 1024 * 1024);
+    let parsed: any = null;
+    try { parsed = JSON.parse(buf.toString("utf8")); } catch { /* fallthrough */ }
+    if (!parsed) {
+      sendError(res, { status: 502, code: "invalid_upstream_response", type: "server_error", requestId: reqId, message: "上游返回了无法解析的响应" });
+      return;
+    }
+    const audit = new ModelAudit();
+    audit.observe(parsed, "response.completed");
+    const verdict = modelVerdict(model, audit.model());
+    const usage = usageFromResponseBody(parsed);
+    insertRequestLog(db, {
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model, responseModel: audit.model(), modelAudit: verdict,
+      accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
+      status: 200, outcome: "ok", latencyMs: Date.now() - started, usage,
+      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"])
+    });
+    if (key) addKeyUsage(db, key.id, usage, today());
+    sendJson(res, 200, responseToChat(parsed, model, reqId));
+    return;
+  }
+
+  /* 流式：把 Responses 事件合成 chat chunk */
+  res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-request-id": reqId });
+  const state = newState(reqId, model);
+  const audit = new ModelAudit();
+  const usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
+  let buf = "";
+  let finished = false;
+
+  upstream.stream.on("data", (raw: Buffer) => {
+    buf += raw.toString("utf8");
+    let idx = buf.indexOf("\n\n");
+    while (idx >= 0) {
+      const block = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      idx = buf.indexOf("\n\n");
+      let event = "";
+      const datas: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) datas.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (!datas.length) continue;
+      let json: any = null;
+      try { json = JSON.parse(datas.join("\n")); } catch { continue; }
+      audit.observe(json, event || String(json?.type ?? ""));
+      const out = translateFrame(state, event, json);
+      if (out) res.write(out);
+      if (String(event || json?.type) === "response.completed") {
+        const u = usageFromResponseBody(json);
+        Object.assign(usage, u);
+        finished = true;
+        res.write("data: [DONE]\n\n");
+      }
+    }
+  });
+  upstream.stream.on("end", () => {
+    if (!finished) res.write("data: [DONE]\n\n");
+    res.end();
+    insertRequestLog(db, {
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model,
+      responseModel: audit.model(), modelAudit: modelVerdict(model, audit.model()),
+      accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
+      status: 200, outcome: "ok", latencyMs: Date.now() - started, usage,
+      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"])
+    });
+    if (key) addKeyUsage(db, key.id, usage, today());
+  });
+  upstream.stream.on("error", (e: Error) => {
+    log.warn("chat 流错误: " + e.message);
+    try { res.end(); } catch { /* ignore */ }
+  });
+  res.on("close", () => upstream.stream.destroy());
+}

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodexGate</title>
+<style>
+:root{--bg:#0f1116;--panel:#171a21;--line:#262b36;--text:#e6e8ee;--dim:#8b93a7;--ok:#3fb950;--warn:#d29922;--err:#f85149;--accent:#4c8dff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:15px;margin:0;font-weight:600}
+header .sp{flex:1}
+nav{display:flex;gap:4px;padding:10px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav button{background:none;border:1px solid transparent;color:var(--dim);padding:6px 12px;border-radius:6px;cursor:pointer;font-size:13px}
+nav button.on{background:#1f2531;color:var(--text);border-color:var(--line)}
+main{padding:16px 20px;max-width:1500px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;background:var(--bg)}
+tr:hover td{background:#141821}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.kpi{flex:1;min-width:150px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
+.kpi b{display:block;font-size:22px;margin-top:4px}
+.dim{color:var(--dim)}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+.tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;border:1px solid var(--line)}
+.ok{color:var(--ok);border-color:#1c3a24;background:#12251a}
+.warn{color:var(--warn);border-color:#3d3315;background:#241e0f}
+.err{color:var(--err);border-color:#4a1f1d;background:#2a1312}
+button.act{background:#1f2531;border:1px solid var(--line);color:var(--text);border-radius:5px;padding:3px 8px;cursor:pointer;font-size:11px}
+button.act:hover{border-color:var(--accent)}
+input,select{background:#0c0f14;border:1px solid var(--line);color:var(--text);border-radius:5px;padding:5px 8px;font-size:12px}
+pre{white-space:pre-wrap;word-break:break-all;margin:0;font-size:11px;color:var(--dim)}
+.bar{height:6px;background:#0c0f14;border-radius:3px;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--accent)}
+</style></head><body>
+<header><h1>CodexGate <span class="dim" style="font-weight:400">v{{VERSION}}</span></h1><div class="sp"></div>
+<span id="who" class="dim"></span><button class="act" id="logout">换密钥</button></header>
+<nav id="tabs"></nav><main id="app"></main>
+<script>
+var TOKEN = localStorage.getItem("cgw_admin_token") || "";
+var current = "overview";
+var TABS = [["overview","概览"],["accounts","号池"],["keys","API Key"],["logs","请求日志"],["sticky","会话绑定"],["runtime","运行日志"],["settings","设置"]];
+
+function api(action, opts) {
+  opts = opts || {};
+  var url = "/panel/api?action=" + encodeURIComponent(action);
+  var init = { method: opts.body ? "POST" : "GET", headers: { "x-admin-token": TOKEN } };
+  if (opts.body) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(opts.body); }
+  return fetch(url, init).then(function (r) {
+    if (r.status === 401) { askToken(); throw new Error("unauthorized"); }
+    return r.json();
+  });
+}
+function askToken() {
+  var t = prompt("面板登录密钥（cgk_ 开头，首次启动时日志里打印过）");
+  if (t) { TOKEN = t.trim(); localStorage.setItem("cgw_admin_token", TOKEN); location.reload(); }
+}
+function esc(s) {
+  return String(s === null || s === undefined ? "" : s).replace(/[&<>"]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c];
+  });
+}
+function fmtTs(t) { if (!t) return "-"; return new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }); }
+function pct(v) { return v === null || v === undefined ? "-" : (Math.round(v * 10) / 10) + "%"; }
+
+function renderTabs() {
+  var n = document.getElementById("tabs"); n.innerHTML = "";
+  TABS.forEach(function (t) {
+    var b = document.createElement("button");
+    b.textContent = t[1]; b.className = t[0] === current ? "on" : "";
+    b.onclick = function () { current = t[0]; renderTabs(); load(); };
+    n.appendChild(b);
+  });
+}
+function load() { document.getElementById("app").innerHTML = "<div class=dim>加载中…</div>"; VIEWS[current](document.getElementById("app")); }
+
+var VIEWS = {};
+
+VIEWS.overview = function (app) {
+  api("overview").then(function (d) {
+    var a = d.accounts;
+    var auditRows = (d.audit || []).map(function (x) {
+      var cls = x.audit === "mismatch" ? "err" : x.audit === "variant" ? "warn" : "ok";
+      return "<span class=\"tag " + cls + "\">" + esc(x.audit) + ": " + x.count + "</span>";
+    }).join(" ");
+    var html = "<div class=row>";
+    html += "<div class=kpi>账号总数<b>" + a.total + "</b><span class=dim>active " + a.active + " / exhausted " + a.exhausted + " / error " + a.error + "</span></div>";
+    html += "<div class=kpi>API Key<b>" + d.keys + "</b><span class=dim>会话绑定 " + d.sticky + "</span></div>";
+    html += "<div class=kpi>24h 请求<b>" + d.tokens.requests + "</b><span class=dim>in " + d.tokens.input + " / out " + d.tokens.output + "</span></div>";
+    html += "<div class=kpi>模型目录<b>" + d.models.count + "</b><span class=dim>" + (d.models.fetchedAt ? fmtTs(d.models.fetchedAt) : "未拉取") + (d.models.stale ? " · 已过期" : "") + "</span></div>";
+    html += "</div>";
+    html += "<div class=card><b>模型实锤（24h）</b><div style=\"margin-top:8px\">" + (auditRows || "<span class=dim>暂无数据</span>") + "</div>";
+    html += "<div class=dim style=\"margin-top:8px\">mismatch = 响应自报模型与实际发出的模型不同族；variant = 同族别名（-latest / 日期后缀），不告警</div></div>";
+    app.innerHTML = html;
+  });
+};
+
+VIEWS.accounts = function (app) {
+  api("accounts").then(function (d) {
+    var probes = {};
+    (d.probes || []).forEach(function (p) { probes[p.accountId] = p; });
+    var rows = d.accounts.map(function (a) {
+      var p = probes[a.id];
+      var st = a.status === "active" ? "ok" : a.status === "exhausted" ? "warn" : "err";
+      var win = a.primaryUsed === null || a.primaryUsed === undefined ? "-" :
+        "<div>" + pct(a.primaryUsed) + " <span class=dim>" + (a.primaryWindowMin || "?") + "m</span></div>" +
+        "<div class=bar><i style=\"width:" + Math.min(100, a.primaryUsed) + "%\"></i></div>";
+      var probe = p ? (p.ok ? "<span class=\"tag ok\">ok " + p.latencyMs + "ms</span>" : "<span class=\"tag err\">fail</span>") : "<span class=dim>-</span>";
+      return "<tr><td>" + a.id + "</td>"
+        + "<td>" + esc(a.name) + "<div class=dim>" + esc(a.email || a.accountId || "") + "</div></td>"
+        + "<td>" + esc(a.planType || "-") + "</td>"
+        + "<td>" + esc(a.authMode) + "</td>"
+        + "<td><span class=\"tag " + st + "\">" + a.status + "</span>" + (a.disabledReason ? "<div class=dim>" + esc(a.disabledReason) + "</div>" : "") + "</td>"
+        + "<td>" + win + "</td>"
+        + "<td>" + pct(a.secondaryUsed) + "</td>"
+        + "<td>" + (a.creditsBalance === null || a.creditsBalance === undefined ? "-" : esc(a.creditsBalance)) + "</td>"
+        + "<td>" + probe + "</td>"
+        + "<td class=mono>" + esc((a.lastError || "").slice(0, 60)) + "</td>"
+        + "<td><button class=act data-a=usage data-id=" + a.id + ">查额度</button> "
+        + "<button class=act data-a=probe data-id=" + a.id + ">探活</button> "
+        + "<button class=act data-a=revive data-id=" + a.id + ">复活</button> "
+        + "<button class=act data-a=del data-id=" + a.id + ">删除</button></td></tr>";
+    }).join("");
+    var html = "<div class=card>";
+    html += "<div class=row><input id=oauthUrl readonly placeholder=授权地址 style=\"flex:1;min-width:320px\"><button class=act id=oauthBegin>OAuth 登录</button></div>";
+    html += "<div class=row style=\"margin-top:8px\"><input id=rt placeholder=\"粘贴 refresh_token\" style=\"flex:1;min-width:320px\"><button class=act id=rtAdd>导入 refresh_token</button></div>";
+    html += "<div class=row style=\"margin-top:8px\"><input id=ak placeholder=\"粘贴 OpenAI API Key（sk-...）\" style=\"flex:1;min-width:320px\"><button class=act id=akAdd>导入 API Key</button></div>";
+    html += "<div class=dim style=\"margin-top:8px\">OAuth 账号走 chatgpt.com 订阅链路；API Key 账号走 api.openai.com（无用量接口，只能看响应头）</div></div>";
+    html += "<div class=card><table><thead><tr><th>#</th><th>账号</th><th>套餐</th><th>类型</th><th>状态</th><th>主窗口</th><th>次窗口</th><th>余额</th><th>探活</th><th>最近错误</th><th>操作</th></tr></thead><tbody>" + (rows || "<tr><td colspan=11 class=dim>号池为空</td></tr>") + "</tbody></table></div>";
+    app.innerHTML = html;
+    document.getElementById("oauthBegin").onclick = function () {
+      api("account.oauth.begin").then(function (r) {
+        if (r.url) { document.getElementById("oauthUrl").value = r.url; window.open(r.url, "_blank"); pollLogin(); }
+      });
+    };
+    document.getElementById("rtAdd").onclick = function () {
+      var v = document.getElementById("rt").value.trim(); if (!v) return;
+      api("account.refreshToken", { body: { refreshToken: v } }).then(function (r) { alert(r.ok ? "导入成功 #" + r.id : JSON.stringify(r)); load(); });
+    };
+    document.getElementById("akAdd").onclick = function () {
+      var v = document.getElementById("ak").value.trim(); if (!v) return;
+      api("account.create", { body: { apiKey: v } }).then(function (r) { alert(r.ok ? "已添加 #" + r.id : JSON.stringify(r)); load(); });
+    };
+    app.querySelectorAll("button.act[data-a]").forEach(function (b) {
+      b.onclick = function () {
+        var id = Number(b.dataset.id), a = b.dataset.a;
+        if (a === "usage") api("account.usage", { body: { id: id } }).then(load);
+        else if (a === "probe") api("account.probe", { body: { id: id } }).then(function (r) { alert("探活：" + JSON.stringify(r)); load(); });
+        else if (a === "revive") api("account.update", { body: { id: id, action: "revive" } }).then(load);
+        else if (a === "del" && confirm("删除账号 #" + id + "？")) api("account.update", { body: { id: id, action: "delete" } }).then(load);
+      };
+    });
+  });
+};
+
+function pollLogin() {
+  var n = 0;
+  var t = setInterval(function () {
+    n++;
+    api("account.oauth.status").then(function (r) {
+      if (r.status) {
+        clearInterval(t);
+        alert(r.status.ok ? "登录成功 #" + r.status.accountId : ("登录失败：" + r.status.message));
+        load();
+      } else if (n > 100) clearInterval(t);
+    });
+  }, 3000);
+}
+
+VIEWS.keys = function (app) {
+  api("keys").then(function (d) {
+    var rows = d.keys.map(function (k) {
+      return "<tr><td>" + k.id + "</td><td>" + esc(k.name) + "</td>"
+        + "<td class=mono>" + esc(k.prefix) + "…</td>"
+        + "<td>" + (k.enabled ? "<span class=\"tag ok\">启用</span>" : "<span class=\"tag err\">停用</span>") + "</td>"
+        + "<td>" + esc(k.reasoningConflict || "跟随全局") + "</td>"
+        + "<td>" + esc((k.modelAllow || []).join(",") || "全部") + "</td>"
+        + "<td><button class=act data-a=toggle data-id=" + k.id + " data-en=" + (k.enabled ? 1 : 0) + ">" + (k.enabled ? "停用" : "启用") + "</button> "
+        + "<button class=act data-a=del data-id=" + k.id + ">删除</button></td></tr>";
+    }).join("");
+    var html = "<div class=card><div class=row>";
+    html += "<input id=kn placeholder=名称 value=default>";
+    html += "<input id=kr placeholder=\"reasoning_conflict(strict/strip/off)，留空跟随全局\">";
+    html += "<input id=km placeholder=\"模型白名单，逗号分隔\">";
+    html += "<label class=dim><input type=checkbox id=kf checked> 强制 Codex 指纹守卫</label>";
+    html += "<button class=act id=kcreate>签发 Key</button></div></div>";
+    html += "<div class=card><table><thead><tr><th>#</th><th>名称</th><th>前缀</th><th>状态</th><th>reasoning</th><th>模型</th><th>操作</th></tr></thead><tbody>" + (rows || "<tr><td colspan=7 class=dim>还没有 Key</td></tr>") + "</tbody></table></div>";
+    app.innerHTML = html;
+    document.getElementById("kcreate").onclick = function () {
+      api("key.create", { body: {
+        name: document.getElementById("kn").value || "default",
+        useCodexFingerprint: document.getElementById("kf").checked,
+        reasoningConflict: document.getElementById("kr").value.trim() || null,
+        modelAllow: document.getElementById("km").value
+      } }).then(function (r) { if (r.key) prompt("新 Key（只显示一次）", r.key); load(); });
+    };
+    app.querySelectorAll("button.act[data-a]").forEach(function (b) {
+      b.onclick = function () {
+        var id = Number(b.dataset.id), a = b.dataset.a;
+        if (a === "del" && confirm("删除 Key #" + id + "？")) api("key.update", { body: { id: id, action: "delete" } }).then(load);
+        else if (a === "toggle") api("key.update", { body: { id: id, action: b.dataset.en === "1" ? "disable" : "enable" } }).then(load);
+      };
+    });
+  });
+};
+
+VIEWS.logs = function (app) {
+  api("logs").then(function (d) {
+    var rows = (d.logs || []).map(function (l) {
+      var au = l.modelAudit === "mismatch" ? "err" : l.modelAudit === "variant" ? "warn" : "ok";
+      var model = esc(l.model);
+      if (l.sentModel && l.sentModel !== l.model) model += "<div class=dim>→ " + esc(l.sentModel) + "</div>";
+      if (l.responseModel && l.responseModel !== l.sentModel) model += "<div class=\"mono " + (au === "err" ? "err" : "dim") + "\">↳ " + esc(l.responseModel) + "</div>";
+      return "<tr><td class=mono>" + fmtTs(l.ts) + "</td><td>" + esc(l.protocol) + "</td>"
+        + "<td>" + model + "</td>"
+        + "<td><span class=\"tag " + au + "\">" + esc(l.modelAudit) + "</span></td>"
+        + "<td>" + esc(l.accountId || "-") + "</td><td>" + esc(l.status) + "</td><td>" + esc(l.outcome) + "</td>"
+        + "<td>" + esc(l.errorCode || "") + "</td><td>" + l.latencyMs + "ms</td>"
+        + "<td class=mono>" + l.inputTokens + "/" + l.outputTokens + "</td>"
+        + "<td class=mono>" + esc((l.sessionId || "").slice(0, 12)) + "</td>",
+        + "<td class=mono>" + esc((l.detail || "").slice(0, 60)) + "</td></tr>";
+    }).join("");
+    app.innerHTML = "<div class=card><table><thead><tr><th>时间</th><th>协议</th><th>模型</th><th>实锤</th><th>账号</th><th>状态</th><th>结果</th><th>错误码</th><th>耗时</th><th>in/out</th><th>会话</th><th>详情</th></tr></thead><tbody>" + (rows || "<tr><td colspan=12 class=dim>暂无请求</td></tr>") + "</tbody></table></div>";
+  });
+};
+
+VIEWS.sticky = function (app) {
+  api("sticky").then(function (d) {
+    var rows = (d.bindings || []).map(function (b) {
+      return "<tr><td class=mono>" + esc(b.sessionKey.slice(0, 44)) + "</td><td>" + esc(b.kind) + "</td><td>" + b.accountId + "</td><td>" + fmtTs(b.expiresAt) + "</td><td class=dim>" + esc(b.reason) + "</td></tr>";
+    }).join("");
+    app.innerHTML = "<div class=card><div class=dim style=\"margin-bottom:8px\">会话 → 账号绑定。strict 模式下绑定号不可用会直接 409，绝不悄悄换号。</div>"
+      + "<table><thead><tr><th>会话键</th><th>类型</th><th>账号</th><th>过期</th><th>来源</th></tr></thead><tbody>" + (rows || "<tr><td colspan=5 class=dim>暂无绑定</td></tr>") + "</tbody></table></div>";
+  });
+};
+
+VIEWS.runtime = function (app) {
+  api("runtimeLogs").then(function (d) {
+    var rows = (d.logs || []).map(function (l) {
+      return "<tr><td class=mono>" + fmtTs(l.ts) + "</td><td>" + esc(l.level) + "</td><td>" + esc(l.msg) + "</td></tr>";
+    }).join("");
+    app.innerHTML = "<div class=card><table><thead><tr><th>时间</th><th>级别</th><th>内容</th></tr></thead><tbody>" + (rows || "<tr><td colspan=3 class=dim>暂无日志</td></tr>") + "</tbody></table></div>";
+  });
+};
+
+VIEWS.settings = function (app) {
+  api("settings").then(function (d) {
+    var e = d.env;
+    function inp(k, v) {
+      return "<label class=dim style=\"display:block;margin:6px 0;min-width:180px\">" + k + "<br><input data-k=\"" + k + "\" value=\"" + esc(v) + "\" style=\"width:100%\"></label>";
+    }
+    var html = "<div class=card><b>运行策略</b><div class=row style=\"margin-top:8px\">";
+    html += inp("guardMode", e.guardMode) + inp("fingerprintMode", e.fingerprintMode) + inp("reasoningConflict", e.reasoningConflict) + inp("telemetryInspect", e.telemetryInspect);
+    html += "</div><div class=row>";
+    html += inp("contextGuard", e.contextGuard) + inp("modelAuditMode", e.modelAuditMode) + inp("defaultModel", e.defaultModel) + inp("imageModel", e.imageModel);
+    html += "</div><div class=row>";
+    html += inp("probeEnabled", String(e.probeEnabled)) + inp("modelAuditAlertPct", String(e.modelAuditAlertPct));
+    html += "</div>";
+    html += "<button class=act id=save style=\"margin-top:10px\">保存（热生效）</button> ";
+    html += "<button class=act id=egress>出口自检</button> ";
+    html += "<button class=act id=refreshModels>重拉模型目录</button>";
+    html += "<pre style=\"margin-top:10px\">upstream=" + esc(e.upstreamBase) + "\nproxy=" + esc(e.upstreamProxy || "(direct)") + "\nengineSignals=" + esc(JSON.stringify(e.engineSignals)) + "</pre></div>";
+    app.innerHTML = html;
+    document.getElementById("save").onclick = function () {
+      var ps = [];
+      app.querySelectorAll("input[data-k]").forEach(function (i) { ps.push(api("settings.set", { body: { key: i.dataset.k, value: i.value } })); });
+      Promise.all(ps).then(function () { alert("已保存（部分项需重启生效）"); });
+    };
+    document.getElementById("egress").onclick = function () { api("settings.set", { body: { key: "egress" } }).then(function (r) { alert(JSON.stringify(r, null, 2)); }); };
+    document.getElementById("refreshModels").onclick = function () { api("models.refresh", { body: {} }).then(function (r) { alert(JSON.stringify(r)); }); };
+  });
+};
+
+document.getElementById("logout").onclick = function () { localStorage.removeItem("cgw_admin_token"); location.reload(); };
+if (!TOKEN) { askToken(); } else { renderTabs(); load(); }
+</script></body></html>

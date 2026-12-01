@@ -1,0 +1,54 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** 静态检查：源码里不该出现的抄袭痕迹 / 语法地雷（erasable syntax） */
+export async function renderStaticChecks(ok: (c: boolean, label: string) => void, eq: (a: unknown, b: unknown, label: string) => void): Promise<void> {
+  console.log("\n[static] 源码静态检查");
+  const srcDir = path.join(ROOT, "server");
+  const files: string[] = [];
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".ts")) files.push(p);
+    }
+  };
+  walk(srcDir);
+  ok(files.length >= 20, "源码文件数 >= 20（实际 " + files.length + "）");
+  ok(fs.existsSync(path.join(ROOT, "web", "index.html")), "Vue 前端存在（web/index.html）");
+
+  let enumHits = 0;
+  let namespaceHits = 0;
+  for (const f of files) {
+    const text = fs.readFileSync(f, "utf8");
+    if (/^\s*(export )?enum\s/m.test(text)) enumHits++;
+    if (/^\s*namespace\s/m.test(text)) namespaceHits++;
+  }
+  eq(enumHits, 0, "没有 enum（erasableSyntaxOnly）");
+  eq(namespaceHits, 0, "没有 namespace");
+
+  /* 路由已经拆成插件，检查要覆盖整个 http/ 目录 */
+  const httpDir = path.join(ROOT, "server", "http");
+  const httpFiles: string[] = [];
+  const walkHttp = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walkHttp(p);
+      else if (e.name.endsWith(".ts")) httpFiles.push(p);
+    }
+  };
+  walkHttp(httpDir);
+  const gateway = httpFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+  ok(gateway.includes("/v1/responses"), "路由包含 /v1/responses");
+  ok(gateway.includes("/v1/images/generations"), "路由包含生图");
+  ok(gateway.includes("/v1/models"), "路由包含 /v1/models");
+  ok(gateway.includes("/panel"), "路由包含面板");
+  ok(gateway.includes("hijack"), "SSE 路由走 hijack 保逐字节透传");
+  ok(gateway.includes('from "fastify"'), "服务端基于 Fastify 5");
+  ok(httpFiles.some((f) => f.split(path.sep).join("/").endsWith("plugins/v1.ts")), "路由以 Fastify 插件组织（plugins/v1.ts）");
+  ok(gateway.includes("@fastify/static"), "面板托管用 @fastify/static");
+  ok(fs.readFileSync(path.join(ROOT, "server", "http", "raw.ts"), "utf8").includes("reply.hijack()"), "raw() 助手集中处理 hijack");
+}

@@ -1,0 +1,166 @@
+import { loadConfig, configWarnings } from "./config.ts";
+import { configFilePath, ensureConfigFile, loadConfigFile, isHotKey, coerceValue } from "./config-file.ts";
+import { openDb } from "./store/db.ts";
+import { createLogger } from "./logger.ts";
+import { RuntimeLogBuffer } from "./store/logs.ts";
+import { listAccounts, createAccount, findAccountByAccountId, updateAccountTokens, isHealthy } from "./store/accounts.ts";
+import { Scheduler } from "./pool/scheduler.ts";
+import { CredentialManager } from "./pool/credentials.ts";
+import { refreshAccountUsage } from "./pool/usage.ts";
+import { ModelsService } from "./models.ts";
+import { OAuthCallbackServer, exchangeCode, parseIdToken } from "./oauth.ts";
+import { checkEgress } from "./net/ipcheck.ts";
+import { startProbeLoop } from "./audit/probe.ts";
+import { sweepBindings, sweepTurnStateOrigins } from "./store/sticky.ts";
+import { ensureAdminToken } from "./tokens.ts";
+import { buildFastify } from "./http/fastify-app.ts";
+import { setSetting, allSettings } from "./store/settings.ts";
+import { uuidv4 } from "./utils.ts";
+import type { FastifyInstance } from "fastify";
+import type { AppContext } from "./context.ts";
+
+export interface AppHandle {
+  ctx: AppContext;
+  fastify: FastifyInstance;
+  adminToken: string;
+  /** 后台出口自检（启动后由 index.ts 触发，不阻塞监听） */
+  runEgressCheck: () => Promise<void>;
+  /** 监听端口，返回实际监听地址（port=0 时由内核分配） */
+  listen: (port: number, host: string) => Promise<string>;
+  close: () => Promise<void>;
+}
+
+export async function createApp(env: Record<string, string | undefined>): Promise<AppHandle> {
+  /* 配置来源三层：config.yaml < 环境变量 < 面板覆盖层（数据库） */
+  const configPath = configFilePath(env);
+  const fileCfg = loadConfigFile(configPath);
+  const cfg = loadConfig({ ...fileCfg.env, ...env });
+  ensureConfigFile(configPath, cfg);
+  const db = openDb(cfg.dataDir);
+  const runtimeLog = new RuntimeLogBuffer(db);
+  const log = createLogger(cfg, (level, msg) => runtimeLog.add(level, msg));
+
+  /* 老版本把 email 当账号名写进库了：这里用 id_token 里的昵称回填一次 */
+  try {
+    const rows = db.raw.prepare("SELECT id, name, email, id_token FROM accounts WHERE id_token IS NOT NULL").all() as any[];
+    for (const r of rows) {
+      if (!r.id_token) continue;
+      if (r.name && r.email && r.name !== r.email) continue;
+      const info = parseIdToken(String(r.id_token));
+      if (info.name && info.name !== r.name) {
+        db.raw.prepare("UPDATE accounts SET name = ?, updated_at = ? WHERE id = ?").run(info.name, Math.floor(Date.now() / 1000), r.id);
+      }
+    }
+  } catch { /* 回填失败不影响启动 */ }
+
+  const models = new ModelsService(db, cfg, log);
+  const scheduler = new Scheduler(db, cfg);
+  const credentials = new CredentialManager(db, cfg, log);
+
+  const oauth = new OAuthCallbackServer(cfg, log, async (code, verifier, redirectUri) => {
+    const set = await exchangeCode(cfg, code, verifier, redirectUri);
+    const info = parseIdToken(set.idToken);
+    const existing = info.accountId ? findAccountByAccountId(db, info.accountId) : null;
+    if (existing) {
+      updateAccountTokens(db, existing.id, { accessToken: set.accessToken, refreshToken: set.refreshToken ?? undefined, idToken: set.idToken ?? undefined });
+      void models.refreshAccount(existing.id, true).catch(() => {});
+      return { accountId: existing.id, created: false };
+    }
+    const acc = createAccount(db, {
+      name: info.name ?? info.email ?? "oauth-" + uuidv4().slice(0, 6),
+      email: info.email, planType: info.planType, accountId: info.accountId,
+      authMode: "oauth", accessToken: set.accessToken, refreshToken: set.refreshToken, idToken: set.idToken,
+      fingerprintSeed: uuidv4()
+    });
+    log.info("新账号已登录 #" + acc.id + " " + (info.name ?? "") + " " + (info.email ?? ""));
+    /* 后台预热模型列表：登录接口不因此变慢，等用户打开"模型/探活"时通常已经就绪 */
+    void models.refreshAccount(acc.id, true).catch(() => {});
+    return { accountId: acc.id, created: true };
+  });
+
+  const ctx: AppContext = { cfg, configPath, egressBlocked: false, db, log, runtimeLog, scheduler, credentials, models, oauth };
+
+  /* 面板改过的 hot 值（落库）覆盖文件与环境变量 */
+  if (fileCfg.error) log.warn("config.yaml 解析失败，已忽略：" + fileCfg.error);
+  const stored = allSettings(db);
+  let overrides = 0;
+  for (const [k, v] of Object.entries(stored)) {
+    if (!k.startsWith("hot.")) continue;
+    const key = k.slice(4);
+    if (!isHotKey(key)) continue;
+    (cfg as any)[key] = coerceValue((cfg as any)[key], v);
+    overrides++;
+  }
+  log.info("配置：" + configPath + (fileCfg.exists ? "（已加载）" : "（首次生成）") + (overrides ? " · 面板覆盖 " + overrides + " 项" : ""));
+
+  for (const warning of configWarnings(cfg)) log.warn(warning);
+
+  const admin = ensureAdminToken(db, cfg);
+  if (admin.generated) log.warn("面板登录密钥已生成（只打印一次）：" + admin.token);
+
+  /* 出口自检放到后台：之前串行探测要 40~50 秒，把启动拖死了 */
+  const runEgressCheck = async () => {
+    if (cfg.ipCheckMode === "off") return;
+    const t0 = Date.now();
+    try {
+      const report = await checkEgress(cfg);
+      setSetting(db, "egressReport", JSON.stringify(report));
+      log.info("出口自检（" + (Date.now() - t0) + "ms）：" + report.message);
+      for (const w of report.warnings) log.warn("出口告警：" + w);
+      if (cfg.ipCheckMode === "block" && report.warnings.some((x) => x.includes("代理未生效") || x.includes("在告警名单内"))) {
+        ctx.egressBlocked = true;
+        log.error("出口不可用（IP_CHECK=block）：/v1 请求会被 503 拒绝，修好代理后重启或在面板里测试");
+      } else {
+        ctx.egressBlocked = false;
+      }
+    } catch (e: any) {
+      log.warn("出口自检失败: " + e.message);
+    }
+  };
+
+  const fastify = buildFastify(ctx);
+
+  const timers: NodeJS.Timeout[] = [];
+  if (cfg.tokenAutoRefresh) {
+    const t = setInterval(async () => {
+      for (const a of listAccounts(db)) {
+        if (a.authMode !== "oauth" || !a.refreshToken) continue;
+        if (!credentials.needsRefresh(a)) continue;
+        try { await credentials.ensure(a.id); } catch (e: any) { log.warn("令牌巡检失败 #" + a.id + ": " + e.message); }
+      }
+    }, cfg.tokenRefreshIntervalSec * 1000);
+    t.unref?.(); timers.push(t);
+  }
+  {
+    const t = setInterval(async () => {
+      for (const a of listAccounts(db)) {
+        if (a.authMode !== "oauth" || !isHealthy(a)) continue;
+        try { await refreshAccountUsage(db, cfg, log, a.id); } catch { /* 内部已记录 */ }
+      }
+    }, cfg.usagePollSec * 1000);
+    t.unref?.(); timers.push(t);
+  }
+  {
+    const t = setInterval(() => { sweepBindings(db); sweepTurnStateOrigins(db); }, 5 * 60 * 1000);
+    t.unref?.(); timers.push(t);
+  }
+  const probeTimer = startProbeLoop(cfg, log, () => listAccounts(db).filter((a) => isHealthy(a)), (a) => models.preferredFor(a.id));
+  if (probeTimer) timers.push(probeTimer);
+
+  return {
+    ctx, fastify, adminToken: admin.token,
+    runEgressCheck,
+    listen: async (port: number, host: string) => {
+      await fastify.listen({ port, host });
+      const addr = fastify.server.address();
+      const actual = typeof addr === "object" && addr ? addr.port : port;
+      return (host === "0.0.0.0" ? "127.0.0.1" : host) + ":" + actual;
+    },
+    close: async () => {
+      for (const t of timers) clearInterval(t);
+      try { await fastify.close(); } catch { /* ignore */ }
+      runtimeLog.close();
+      try { db.raw.close(); } catch { /* ignore */ }
+    }
+  };
+}

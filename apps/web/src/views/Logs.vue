@@ -1,0 +1,183 @@
+<script setup lang="ts">
+import { h, onMounted, ref } from "vue";
+import {
+  NAlert, NButton, NCard, NDataTable, NEmpty, NGi, NGrid, NInput, NSelect, NSpace, NSpin,
+  NTag, type DataTableColumns
+} from "naive-ui";
+import { oneLine, tip, tipPanel } from "../components/ui/tooltip.ts";
+import { AUDIT } from "../labels";
+import AuditTag from "../components/AuditTag.vue";
+import { callQuery, fmtTime, type LogRow } from "../api";
+import { OUTCOME, PROTOCOL } from "../labels";
+import { useIsMobile } from "../useMedia";
+import { errText, toast } from "../ui";
+
+const isMobile = useIsMobile();
+const rows = ref<LogRow[]>([]);
+const loading = ref(true);
+const audit = ref<string | null>(null);
+const sessionId = ref("");
+const limit = ref("100");
+
+const auditOptions = [
+  { label: "全部", value: "" },
+  { label: "一致", value: "match" },
+  { label: "同族别名", value: "variant" },
+  { label: "不同族（疑似掺水）", value: "mismatch" },
+  { label: "未知", value: "unknown" }
+];
+const limitOptions = ["50", "100", "200", "500"].map((v) => ({ label: v + " 条", value: v }));
+
+async function load() {
+  loading.value = true;
+  try {
+    const d = await callQuery<{ logs: LogRow[] }>("logs", {
+      limit: limit.value, audit: audit.value || undefined, sessionId: sessionId.value.trim() || undefined
+    });
+    rows.value = d.logs ?? [];
+  } catch (e) {
+    toast.error(errText(e));
+  } finally {
+    loading.value = false;
+  }
+}
+
+const columns: DataTableColumns<LogRow> = [
+  { title: "时间", key: "ts", width: 156, fixed: "left", render: (r) => h("span", { class: "mono" }, fmtTime(r.ts)) },
+  { title: "接口", key: "protocol", width: 96, render: (r) => PROTOCOL[r.protocol] ?? r.protocol },
+  {
+    title: "模型链", key: "model", minWidth: 200,
+    render: (r) => {
+      const line = oneLine(
+        h("span", { class: "mono" }, r.model || "—"),
+        r.sentModel && r.sentModel !== r.model
+          ? h(NTag, { size: "tiny", bordered: false, style: "opacity:.85" }, { default: () => "下发 " + r.sentModel })
+          : null,
+        r.responseModel && r.responseModel !== r.sentModel
+          ? h(NTag, {
+              size: "tiny", bordered: false,
+              type: r.modelAudit === "mismatch" ? "error" : "default"
+            }, { default: () => "自报 " + r.responseModel })
+          : null
+      );
+      return tip(() => line, () =>
+        tipPanel({
+          title: "模型链路",
+          tags: [{ text: AUDIT[r.modelAudit]?.text ?? "未知", type: r.modelAudit === "mismatch" ? "error" : r.modelAudit === "variant" ? "warning" : "success" }],
+          rows: [
+            { label: "请求", value: r.model || "—", strong: true },
+            { label: "下发", value: r.sentModel || "—", dim: true },
+            { label: "自报", value: r.responseModel || "—", strong: r.modelAudit === "mismatch" }
+          ]
+        })
+      );
+    }
+  },
+  { title: "实锤", key: "modelAudit", width: 132, render: (r) => h(AuditTag, { verdict: r.modelAudit, engineOk: r.engineOk }) },
+  { title: "服务档位", key: "serviceTier", width: 100, render: (r) => r.serviceTier || "-" },
+  { title: "思考强度", key: "reasoningEffort", width: 96, render: (r) => r.reasoningEffort || "-" },
+  { title: "账号", key: "accountId", width: 68, render: (r) => (r.accountId ?? "-") },
+  { title: "状态", key: "status", width: 72, render: (r) => h(NTag, { size: "small", bordered: false, type: r.status === 200 ? "success" : "warning" }, { default: () => String(r.status) }) },
+  { title: "结果", key: "outcome", width: 112, render: (r) => OUTCOME[r.outcome] ?? r.outcome },
+  { title: "耗时", key: "latencyMs", width: 78, render: (r) => r.latencyMs + "ms" },
+  {
+    title: "输入/缓存/输出", key: "tokens", width: 134,
+    render: (r) => tip(
+      () => h("span", { class: "mono" }, r.inputTokens + " / " + r.cachedInputTokens + " / " + r.outputTokens),
+      () =>
+        tipPanel({
+          title: "token 用量",
+          rows: [
+            { label: "输入", value: String(r.inputTokens), strong: true },
+            { label: "缓存", value: String(r.cachedInputTokens), dim: true },
+            { label: "输出", value: String(r.outputTokens), strong: true }
+          ]
+        })
+    )
+  },
+  {
+    title: "会话", key: "sessionId", width: 112,
+    render: (r) => tip(
+      () => h("span", { class: "mono" }, (r.sessionId || r.threadId || "—").slice(0, 12)),
+      () =>
+        tipPanel({
+          title: "会话标识",
+          rows: [
+            { label: "会话", value: r.sessionId || "—", strong: true },
+            { label: "线程", value: r.threadId || "—", dim: true }
+          ]
+        })
+    )
+  },
+  {
+    title: "详情", key: "detail", minWidth: 140,
+    render: (r) => {
+      const text = r.detail || "—";
+      return tip(() => h("span", { class: "dim mono" }, text.slice(0, 40)), () => text, 420);
+    }
+  }
+];
+
+onMounted(load);
+</script>
+
+<template>
+  <div class="page">
+    <n-card size="small">
+      <n-grid :cols="1" :x-gap="8" :y-gap="8" responsive="screen" item-responsive>
+        <n-gi span="1 s:1 m:3">
+          <n-select v-model:value="audit" :options="auditOptions" placeholder="实锤筛选" clearable />
+        </n-gi>
+        <n-gi span="1 s:1 m:4">
+          <n-input v-model:value="sessionId" placeholder="按 session / thread 过滤" clearable @keyup.enter="load" />
+        </n-gi>
+        <n-gi span="1 s:1 m:2">
+          <n-select v-model:value="limit" :options="limitOptions" />
+        </n-gi>
+        <n-gi span="1 s:1 m:3">
+          <n-button type="primary" block :loading="loading" @click="load">刷新</n-button>
+        </n-gi>
+      </n-grid>
+    </n-card>
+
+    <n-card size="small">
+      <template #header>请求日志</template>
+      <template #header-extra><span class="dim" style="font-size: 12px">{{ rows.length }} 条</span></template>
+
+      <n-spin v-if="loading" style="display: block; margin: 30px auto" />
+      <n-empty v-else-if="!rows.length" description="没有匹配的请求（先签个 Key 发一次请求）" style="padding: 30px 0" />
+
+      <n-data-table
+        v-else-if="!isMobile"
+        :columns="columns"
+        :data="rows"
+        :bordered="false"
+        size="small"
+        :row-key="(r: LogRow) => r.id"
+        :max-height="600"
+        :scroll-x="1280"
+      />
+
+      <n-space v-else vertical :size="8">
+        <n-card v-for="r in rows" :key="r.id" size="small" embedded>
+          <div class="row" style="justify-content: space-between">
+            <span class="mono dim" style="font-size: 11px">{{ fmtTime(r.ts) }}</span>
+            <span class="row" style="gap: 6px">
+              <AuditTag :verdict="r.modelAudit" :engine-ok="r.engineOk" />
+              <n-tag size="tiny" :bordered="false" :type="r.status === 200 ? 'success' : 'warning'">{{ r.status }}</n-tag>
+            </span>
+          </div>
+          <div style="margin-top: 4px">{{ r.model }}</div>
+          <div v-if="r.responseModel && r.responseModel !== r.sentModel" class="mono" style="font-size: 11px; color: #8b93a7">
+            ↳ {{ r.responseModel }}
+          </div>
+          <div class="dim mono" style="font-size: 11px; margin-top: 4px">
+            输入 {{ r.inputTokens }} / 缓存 {{ r.cachedInputTokens }} / 输出 {{ r.outputTokens }} · {{ r.latencyMs }}ms · 账号 #{{ r.accountId ?? "-" }}
+            <span v-if="r.serviceTier"> · {{ r.serviceTier }}</span>
+          </div>
+          <div v-if="r.detail" class="dim mono" style="font-size: 11px; margin-top: 2px">{{ r.detail.slice(0, 90) }}</div>
+        </n-card>
+      </n-space>
+    </n-card>
+  </div>
+</template>
