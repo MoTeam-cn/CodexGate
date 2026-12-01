@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import fp from "fastify-plugin";
 import fastifyStatic from "@fastify/static";
-import { applyAssetHeaders, applyHtmlHeaders } from "../headers.ts";
+import { applyAssetHeaders, applyHtmlHeaders, isSecureRequest } from "../headers.ts";
 import type { FastifyInstance } from "fastify";
 
 export interface PanelStaticOptions {
@@ -50,9 +50,10 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
        所以缓存头必须在这个钩子里设（路由处理器根本碰不到这些请求） */
     setHeaders: (reply: any, filePath: string) => {
       const rid = String(reply.request?.id ?? "");
-      if (path.extname(filePath).toLowerCase() === ".html") applyHtmlHeaders(reply.raw, rid);
+      const secure = isSecureRequest(reply.request?.headers ?? {}, reply.request?.protocol);
+      if (path.extname(filePath).toLowerCase() === ".html") applyHtmlHeaders(reply.raw, rid, secure);
       else {
-        applyAssetHeaders(reply.raw);
+        applyAssetHeaders(reply.raw, secure);
         if (rid && !reply.raw.getHeader("x-request-id")) reply.raw.setHeader("x-request-id", rid);
       }
     }
@@ -60,7 +61,7 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
 
   f.get(base + "/", async (request, reply) => {
     /* 面板 HTML 必须不缓存：index.html 引的是带 hash 的资源，缓存了就会锁死旧版本 */
-    applyHtmlHeaders(reply.raw, String(request.id));
+    applyHtmlHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
     reply.type("text/html; charset=utf-8");
     return reply.sendFile("index.html");
   });
@@ -72,8 +73,9 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
       const candidate = path.resolve(opts.distDir, rel);
       const inside = candidate === opts.distDir || candidate.startsWith(opts.distDir + path.sep);
       if (inside && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        if (path.extname(candidate).toLowerCase() === ".html") applyHtmlHeaders(reply.raw, String(request.id));
-        else applyAssetHeaders(reply.raw);
+        const secure = isSecureRequest(request.headers, request.protocol);
+        if (path.extname(candidate).toLowerCase() === ".html") applyHtmlHeaders(reply.raw, String(request.id), secure);
+        else applyAssetHeaders(reply.raw, secure);
         return reply.sendFile(rel);
       }
     }

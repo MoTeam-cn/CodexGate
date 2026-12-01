@@ -1,5 +1,5 @@
 import { netBegin, netEnd } from "@/composables/useNetActivity.ts";
-import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "@/crypto/channel.ts";
+import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getBackend, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "@/crypto/channel.ts";
 
 /**
  * 面板 API 客户端。
@@ -8,7 +8,7 @@ import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getFinger
  * 请求体里有 action / query / body，响应也是密文。**没有任何明文令牌头**。
  * 认证靠握手后签发的持久票据（localStorage），口令只在初始化/登录时出现一次。
  */
-export { authApi, dropChannel, ensureChannel, forgetPin, getFingerprint, getPinnedFingerprint, getTicket, setTicket, setTransport };
+export { authApi, dropChannel, ensureChannel, forgetPin, getBackend, getFingerprint, getPinnedFingerprint, getTicket, setTicket, setTransport };
 
 export class UnauthorizedError extends Error {
   constructor(message = "需要登录面板") {

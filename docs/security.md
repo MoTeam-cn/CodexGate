@@ -73,6 +73,24 @@ node server/cli.ts reset-all --yes  # 彻底重来：清数据库 + 主密钥 + 
   （反代 Caddy/Nginx，或用自带证书），那时这层是 TLS 之外的额外一层。
 - 明文 HTTP 下，中间人能看见"你访问了 8787 端口"，但看不见口令与任何业务数据。
 
+## 3.1 内网 HTTP 也能用（不需要 HTTPS）
+
+浏览器的 `crypto.subtle`（WebCrypto）**只在安全上下文存在**：HTTPS，或 `localhost` / `127.0.0.1`。
+内网用 `http://192.168.x.x:8787` 打开面板时 `crypto.subtle` 是 undefined，握手就跑不起来。
+
+所以前端有两套实现，自动选择：
+
+| 环境 | 实现 | 说明 |
+|---|---|---|
+| https / localhost | WebCrypto | 原生，快 |
+| 内网 http | `@noble/curves` + `@noble/ciphers` + `@noble/hashes`（纯 JS） | 同一套协议，功能一致，稍慢 |
+
+面板「设置 → 安全」里能看到当前用的是哪套。
+
+顺带说明控制台那条 `Cross-Origin-Opener-Policy header has been ignored`：
+COOP/CORP 对非安全上下文无效，浏览器只是提醒一句，**不影响任何功能**（我们没用 SharedArrayBuffer）。
+现在这两个头只在请求确实走 HTTPS（直连或 `X-Forwarded-Proto: https`）时才发，控制台就不吵了。
+
 ## 4. 落盘加密
 
 - `data/master.key`（32 字节，0600）加密敏感字段（账号 access/refresh token、API Key 明文）

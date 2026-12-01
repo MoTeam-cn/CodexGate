@@ -861,6 +861,60 @@ async function smokeTests(): Promise<void> {
     const freshRes = await fresh.call({ action: "sys.status" });
     ok(freshRes.data?.authed !== true, "新会话的坏票据不会被自动登录");
 
+    /* 11) 非安全上下文（http://192.168.x.x）没有 crypto.subtle：验证纯 JS 兜底能完整跑通 */
+    {
+      const noble = await import("../web/src/crypto/noble-fallback.ts");
+      const enc2 = new TextEncoder();
+      const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
+      const unb64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"));
+
+      const info = (await (await fetch(base + "/panel/api/handshake")).json()) as any;
+
+      /* 用纯 JS 验签（浏览器在 http 下只能走这条路） */
+      const signedMsg = new Uint8Array([...enc2.encode(info.sid), ...unb64(info.ephemeralPub)]);
+      ok(noble.verifyEcdsaP256(unb64(info.identityPub), signedMsg, unb64(info.signature)), "纯 JS 能验服务端身份签名");
+      /* 连验 12 轮：ECDSA 签名约一半是 high-S，noble 默认策略会拒绝，必须 lowS:false */
+      let rounds = 0;
+      for (let i = 0; i < 12; i++) {
+        const h = (await (await fetch(base + "/panel/api/handshake")).json()) as any;
+        const m = new Uint8Array([...enc2.encode(h.sid), ...unb64(h.ephemeralPub)]);
+        if (noble.verifyEcdsaP256(unb64(h.identityPub), m, unb64(h.signature))) rounds++;
+      }
+      eq(rounds, 12, "12 轮握手签名全部验过（含 high-S 情况）");
+      const tampered = new Uint8Array(signedMsg);
+      tampered[0] ^= 0xff;
+      ok(!noble.verifyEcdsaP256(unb64(info.identityPub), tampered, unb64(info.signature)), "签名被篡改时纯 JS 验签失败");
+
+      /* 纯 JS 生成 ECDH 密钥并握手 */
+      const kp = noble.generateKeypair();
+      ok(kp.pub.length === 65 && kp.priv.length === 32, "纯 JS 生成 P-256 密钥对（65/32 字节）");
+      const hs = await fetch(base + "/panel/api/handshake", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sid: info.sid, clientPub: b64(kp.pub) })
+      });
+      eq(hs.status, 200, "服务端接受纯 JS 生成的公钥");
+
+      const shared = noble.ecdhSharedX(kp.priv, unb64(info.ephemeralPub));
+      const key = noble.hkdfSha256(shared, enc2.encode(info.sid), enc2.encode("codexgate-panel-v1"), 32);
+      const iv = crypto.randomBytes(12);
+      const ct = noble.gcmEncrypt(key, new Uint8Array(iv), enc2.encode(JSON.stringify({ action: "sys.status" })));
+      const res = await fetch(base + "/panel/api", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sid: info.sid, n: b64(new Uint8Array(iv)), c: b64(ct) })
+      });
+      eq(res.status, 200, "纯 JS 加密的请求被服务端接受（非安全上下文可用）");
+      const raw = (await res.json()) as any;
+      const plain = JSON.parse(new TextDecoder().decode(noble.gcmDecrypt(key, unb64(raw.n), unb64(raw.c))));
+      ok(plain.initialized === true && typeof plain.version === "string", "纯 JS 能解出服务端响应");
+
+      /* 服务端侧也可解纯 JS 客户端：上面 200 已经证明；再验一次篡改会被拒 */
+      const bad = await fetch(base + "/panel/api", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sid: info.sid, n: b64(new Uint8Array(iv)), c: b64(ct) && b64(Buffer.concat([Buffer.from(ct).subarray(0, ct.length - 1), Buffer.from([0])])) })
+      });
+      eq(bad.status, 400, "密文被篡改时服务端拒绝");
+    }
+
     await app.close();
     await mock.close();
     fs.rmSync(dir, { recursive: true, force: true });

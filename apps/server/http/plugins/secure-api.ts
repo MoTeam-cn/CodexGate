@@ -1,7 +1,7 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { raw } from "../raw.ts";
-import { applyApiHeaders } from "../headers.ts";
+import { applyApiHeaders, isSecureRequest } from "../headers.ts";
 import { createSecureApi } from "../../panel/secure.ts";
 import { handlePanelApi } from "../../panel/api.ts";
 import type { AppContext } from "../../context.ts";
@@ -21,17 +21,17 @@ export default fp<SecureApiOptions>(async function secureApiPlugin(f: FastifyIns
   const base = opts.ctx.cfg.panelPath;
 
   const hsGet = raw(async (req, res, request) => {
-    applyApiHeaders(res, String(request.id));
+    applyApiHeaders(res, String(request.id), isSecureRequest(request.headers, request.protocol));
     await api.handshakeGet(req, res);
   });
   const hsPost = raw(async (req, res, request) => {
-    applyApiHeaders(res, String(request.id));
+    applyApiHeaders(res, String(request.id), isSecureRequest(request.headers, request.protocol));
     await api.handshakePost(req, res);
   });
 
   /* 加密通道；带 ?action= 的旧请求转给动作式分发器 */
   const envelope = raw(async (req, res, request) => {
-    applyApiHeaders(res, String(request.id));
+    applyApiHeaders(res, String(request.id), isSecureRequest(request.headers, request.protocol));
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.searchParams.get("action")) {
       await handlePanelApi(opts.ctx, req, res);

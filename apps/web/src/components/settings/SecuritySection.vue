@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NAlert, NButton, NInput, NSpace, NTag } from "naive-ui";
 import { ref } from "vue";
-import { authApi, getFingerprint, setTicket } from "@/api";
+import { authApi, getBackend, getFingerprint, setTicket } from "@/api";
 import { errText, toast } from "@/ui";
 
 /**
@@ -14,6 +14,9 @@ const confirm = ref("");
 const busy = ref(false);
 const error = ref("");
 const fingerprint = getFingerprint();
+const backend = getBackend();
+/** 浏览器只在 https / localhost 下提供 WebCrypto；内网 http 走纯 JS 实现 */
+const secureContext = typeof crypto !== "undefined" && !!crypto.subtle;
 
 async function change(): Promise<void> {
   error.value = "";
@@ -46,6 +49,16 @@ function logout(): void {
       面板口令以 <b>scrypt 哈希</b> 存在服务器，不会下发、无法找回。忘了就在服务器执行
       <code>node server/cli.ts reset-key</code>，然后重新初始化。
     </n-alert>
+
+    <div>
+      <div class="field-label">通道加密实现</div>
+      <n-tag size="small" :bordered="false" :type="secureContext ? 'success' : 'warning'">
+        {{ backend === "webcrypto" ? "WebCrypto（原生）" : "noble（纯 JS）" }}
+      </n-tag>
+      <span class="dim" style="font-size: 11px; margin-left: 6px">
+        {{ secureContext ? "当前是安全上下文（https 或 localhost）" : "内网 http 打开：浏览器没有 crypto.subtle，自动用纯 JS 实现，功能一致、稍慢" }}
+      </span>
+    </div>
 
     <div>
       <div class="field-label">服务器身份指纹（首次访问即固定在浏览器）</div>

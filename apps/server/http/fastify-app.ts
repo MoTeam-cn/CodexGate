@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 import { sendError } from "./respond.ts";
-import { applyApiHeaders, applyHtmlHeaders } from "./headers.ts";
+import { applyApiHeaders, applyHtmlHeaders, isSecureRequest } from "./headers.ts";
 import v1Plugin from "./plugins/v1.ts";
 import secureApiPlugin from "./plugins/secure-api.ts";
 import panelStaticPlugin from "./plugins/panel-static.ts";
@@ -69,7 +69,7 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
     const wantsHtml = accept.includes("text/html") && !accept.includes("application/json");
     if (wantsHtml) {
       const panel = ctx.cfg.panelPath + "/";
-      applyHtmlHeaders(reply.raw, String(request.id));
+      applyHtmlHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
       reply.code(404).type("text/html; charset=utf-8").send(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>404 · CodexGate</title>
 <style>
@@ -89,7 +89,7 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
 </div></body></html>`);
       return;
     }
-    applyApiHeaders(reply.raw, String(request.id));
+    applyApiHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
     reply.code(404).type("application/json; charset=utf-8").send({
       error: { message: "not found: " + request.method + " " + request.url, type: "invalid_request_error", code: "not_found", request_id: String(request.id) }
     });
