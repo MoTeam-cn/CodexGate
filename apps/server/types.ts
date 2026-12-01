@@ -55,6 +55,8 @@ export interface Config {
   modelDisabled: string[];
   contextGuard: ContextMode;
   contextHeadroom: number;
+  /** 管理面板挂载路径，例如 /panel、/manage/x（默认 /panel） */
+  panelPath: string;
   imageModel: string;
   /** 允许转发的生图模型 id 白名单（/models 里没有，只能显式配置） */
   imageModels: string[];

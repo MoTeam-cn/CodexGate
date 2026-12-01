@@ -145,9 +145,13 @@ volumes:
 > echo <带 read:packages 的 PAT> | docker login ghcr.io -u <你的用户名> --password-stdin
 > ```
 
-面板：`http://<host>:8787/`**（首次访问会让你设置面板口令）**。前端是哈希路由，刷新不会丢当前页：
-`/#/accounts`、`#/keys`、`#/logs`、`#/settings`、`#/overview`、`#/sticky`、`#/runtime`。
-老地址 `/panel` 会 302 跳回 `/`。
+面板：`http://<host>:8787/panel`**（首次访问会让你设置面板口令）**，**不占用根域**。
+挂载路径由 `panelPath` 控制（默认 `/panel`，可用 `PANEL_PATH` 环境变量或 config.yaml 改，需重启），
+面板接口全部跟着走：`{panelPath}/api/handshake`、`{panelPath}/api`。
+
+前端是哈希路由，刷新不会丢当前页：`/panel/#/accounts`、`#/keys`、`#/logs`、`#/settings`、`#/overview`、`#/sticky`、`#/runtime`。
+**不存在的 hash 路由 → 404 页，不会兜底首页**；不存在的 HTTP 路径也返回 404（浏览器请求给一张带面板入口的 HTML 页，接口请求给 JSON）。
+根域只保留 `/v1`（客户端 API）与 `/healthz`。
 首次启动会在 `/data/config.yaml` 生成带注释的配置；改「需重启」的项要重建容器。
 
 自建镜像：

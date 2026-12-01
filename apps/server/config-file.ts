@@ -21,7 +21,7 @@ export const HOT_KEYS = [
 ] as const;
 
 export const RESTART_KEYS = [
-  "port", "host", "publicUrl", "dataDir", "adminToken",
+  "port", "host", "publicUrl", "dataDir", "panelPath", "adminToken",
   "oauthCallbackPort", "logLevel", "secret",
   "transportAlpn", "tlsMin", "tlsMax", "tlsCiphers", "tlsEcdhCurve", "tlsSigalgs", "proxyTls",
   "maxSockets", "sseIdleTimeoutMs", "imageTimeoutMs", "maxBodyBytes",
@@ -34,7 +34,7 @@ export type HotKey = typeof HOT_KEYS[number];
 
 /** yaml 字段 → 内部 env 名（config.ts 仍然认 env，方便复用与向后兼容） */
 const KEY_TO_ENV: Record<string, string> = {
-  port: "PORT", host: "HOST", publicUrl: "PUBLIC_URL", dataDir: "DATA_DIR", adminToken: "ADMIN_TOKEN", secret: "SECRET",
+  port: "PORT", host: "HOST", publicUrl: "PUBLIC_URL", dataDir: "DATA_DIR", panelPath: "PANEL_PATH", adminToken: "ADMIN_TOKEN", secret: "SECRET",
   upstreamBase: "UPSTREAM_BASE", upstreamProxy: "UPSTREAM_PROXY", transportAlpn: "UPSTREAM_ALPN",
   tlsMin: "TLS_MIN", tlsMax: "TLS_MAX", tlsCiphers: "TLS_CIPHERS", tlsEcdhCurve: "TLS_ECDH_CURVE",
   tlsSigalgs: "TLS_SIGALGS", proxyTls: "UPSTREAM_PROXY_TLS",
@@ -159,6 +159,7 @@ restart:
   host: "${cfg.host}"
   publicUrl: "${cfg.publicUrl}"
   dataDir: "${cfg.dataDir.replace(/\\/g, "/")}"
+  panelPath: "${cfg.panelPath}"
   adminToken: ""                             # 留空 = 首次启动自动生成并打印一次
   oauthCallbackPort: ${cfg.oauthCallbackPort}
   logLevel: "${cfg.logLevel}"

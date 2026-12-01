@@ -627,10 +627,10 @@ async function smokeTests(): Promise<void> {
       const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
       const unb64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"));
 
-      const info = (await (await fetch(base + "/api/handshake")).json()) as any;
+      const info = (await (await fetch(base + "/panel/api/handshake")).json()) as any;
       const pair = (await webcrypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
       const clientPub = new Uint8Array(await webcrypto.subtle.exportKey("raw", pair.publicKey));
-      await fetch(base + "/api/handshake", {
+      await fetch(base + "/panel/api/handshake", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ sid: info.sid, clientPub: b64(clientPub) })
       });
@@ -649,7 +649,7 @@ async function smokeTests(): Promise<void> {
         aes,
         enc.encode(JSON.stringify({ action: "auth.login", body: { password: "brand-new-pass" } }))
       ));
-      const res = await fetch(base + "/api", {
+      const res = await fetch(base + "/panel/api", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ sid: info.sid, n: b64(iv), c: b64(ct) })
       });
@@ -661,6 +661,35 @@ async function smokeTests(): Promise<void> {
       ));
       ok(plain.ok === true && !!plain.ticket, "浏览器能解出响应并拿到票据");
     }
+
+    /* 9) 面板独立路径：根域不提供面板，未知路径不兜底 */
+    const panelHome = await fetch(base + "/panel/");
+    eq(panelHome.status, 200, "/panel/ 返回面板（根域不放面板）");
+    const rootPage = await fetch(base + "/");
+    eq(rootPage.status, 404, "根路径是 404（面板不在根域）");
+    const rootJson = await (await fetch(base + "/", { headers: { accept: "application/json" } })).json() as any;
+    eq(rootJson.error?.code, "not_found", "根路径给 JSON 404");
+    const unknownPanel = await fetch(base + "/panel/no-such-page");
+    eq(unknownPanel.status, 404, "面板下未知路径 404（不拿首页兜底）");
+    const unknownRoot = await fetch(base + "/definitely-not-here");
+    eq(unknownRoot.status, 404, "根域未知路径 404");
+
+    /* 10) 已认证会话带了被吊销的票据 → 403（触发前端 403 页） */
+    const revokedTicket = setup.data.ticket; // 改口令时已吊销
+    c.ticket = revokedTicket;
+    const stale = await c.call({ action: "overview" });
+    eq(stale.status, 403, "已登录会话拿被吊销票据 → 403");
+    eq(stale.data?.error?.code, "ticket_revoked", "错误码 ticket_revoked");
+    c.ticket = "";
+    const stillOk = await c.call({ action: "overview" });
+    eq(stillOk.status, 200, "会话本身仍认证时不带票据照样能用");
+
+    /* 新会话直接拿被吊销票据 → 401（走登录页，不是 403） */
+    const fresh = new PanelClient(base);
+    await fresh.handshake();
+    fresh.ticket = revokedTicket;
+    const freshRes = await fresh.call({ action: "sys.status" });
+    ok(freshRes.data?.authed !== true, "新会话的坏票据不会被自动登录");
 
     await app.close();
     await mock.close();

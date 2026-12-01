@@ -17,8 +17,12 @@ import type { AppContext } from "../context.ts";
  * 除握手与 setup/login/status 之外的动作都要求会话已认证。
  */
 export interface SecureHandle {
-  get: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
-  post: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  /** GET {panelPath}/api/handshake */
+  handshakeGet: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  /** POST {panelPath}/api/handshake */
+  handshakePost: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  /** POST {panelPath}/api（加密信封） */
+  apiPost: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 }
 
 const ENVELOPE_MAX = 8 * 1024 * 1024;
@@ -172,6 +176,12 @@ export function createSecureApi(ctx: AppContext): SecureHandle {
       return;
     }
 
+    /* 已认证但带来的票据已被吊销（比如别处改了口令）→ 403，让前端明确要求重新登录 */
+    if (ticket && !checkTicket(db, ticket)) {
+      reply(403, { error: { code: "ticket_revoked", type: "invalid_request_error", message: "登录票据已被吊销（口令可能被修改），请重新登录" } });
+      return;
+    }
+
     /* 交给原来的动作式分发器：拼一个带 query 的 url + 已经解析好的 body */
     const search = new URLSearchParams({ action });
     for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== "") search.set(k, String(v));
@@ -195,7 +205,7 @@ export function createSecureApi(ctx: AppContext): SecureHandle {
     }
   }
 
-  return { get: handshakeGet, post: (req, res) => (req.url && req.url.startsWith("/api/handshake") ? handshakePost(req, res) : apiPost(req, res)) };
+  return { handshakeGet, handshakePost, apiPost };
 }
 
 /** 捕获式响应：动作分发器以为自己在写 socket，其实我们把 JSON 收下来加密回去 */

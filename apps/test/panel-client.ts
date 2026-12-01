@@ -13,13 +13,16 @@ export class PanelClient {
   ticket = "";
 
   base: string;
+  /** 面板挂载路径（默认 /panel），接口都在它下面 */
+  panelPath: string;
 
-  constructor(base: string) {
+  constructor(base: string, panelPath = "/panel") {
     this.base = base;
+    this.panelPath = panelPath;
   }
 
   async handshake(): Promise<void> {
-    const res = await fetch(this.base + "/api/handshake");
+    const res = await fetch(this.base + this.panelPath + "/api/handshake");
     const info = (await res.json()) as any;
     this.sid = info.sid;
     this.identityPub = info.identityPub;
@@ -31,7 +34,7 @@ export class PanelClient {
     const shared = ecdh.computeSecret(Buffer.from(info.ephemeralPub, "base64"));
     this.key = Buffer.from(crypto.hkdfSync("sha256", shared, Buffer.from(info.sid, "utf8"), Buffer.from("codexgate-panel-v1", "utf8"), 32));
 
-    const done = await fetch(this.base + "/api/handshake", {
+    const done = await fetch(this.base + this.panelPath + "/api/handshake", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sid: info.sid, clientPub: ecdh.getPublicKey().toString("base64") })
@@ -41,7 +44,7 @@ export class PanelClient {
 
   /** 校验服务端身份签名（等价浏览器的 TOFU 校验） */
   async verifySignature(): Promise<boolean> {
-    const res = await fetch(this.base + "/api/handshake");
+    const res = await fetch(this.base + this.panelPath + "/api/handshake");
     const info = (await res.json()) as any;
     const pem = Buffer.from(info.identityPub, "base64");
     const keyObj = crypto.createPublicKey({ key: pem, format: "der", type: "spki" });
@@ -57,7 +60,7 @@ export class PanelClient {
     const ct = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(body), "utf8")), cipher.final()]);
     /* 与浏览器 WebCrypto 相同布局：密文 || tag */
     const c = Buffer.concat([ct, cipher.getAuthTag()]);
-    const res = await fetch(this.base + "/api", {
+    const res = await fetch(this.base + this.panelPath + "/api", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sid: this.sid, n: iv.toString("base64"), c: c.toString("base64") })

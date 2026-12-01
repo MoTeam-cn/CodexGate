@@ -37,6 +37,7 @@ restart:
   host: "0.0.0.0"
   publicUrl: ""
   dataDir: "./data"
+  panelPath: "/panel"   # 管理面板挂载路径（要重启；接口都跟着它走）
   adminToken: ""                             # 留空 = 首次启动自动生成并打印一次
   oauthCallbackPort: 1455
   logLevel: "info"

@@ -16,6 +16,13 @@ export class UnauthorizedError extends Error {
   }
 }
 
+/** 403：有身份但不允许做这个操作（票据被吊销等） */
+export class ForbiddenError extends Error {
+  constructor(message = "没有访问权限") {
+    super(message);
+  }
+}
+
 /** 未初始化：前端要切到初始化页 */
 export class NotInitializedError extends Error {
   constructor() {
@@ -26,6 +33,10 @@ export class NotInitializedError extends Error {
 function toError(e: unknown): Error {
   if (e instanceof ChannelError) {
     if (e.code === "login_required" || e.code === "unauthorized") return new UnauthorizedError(e.message);
+    if (e.code === "ticket_revoked" || e.code === "forbidden") {
+      window.dispatchEvent(new CustomEvent("cgw:forbidden", { detail: e.message }));
+      return new ForbiddenError(e.message);
+    }
     if (e.code === "not_initialized") return new NotInitializedError();
     return new Error(e.message);
   }

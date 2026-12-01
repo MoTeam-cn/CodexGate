@@ -14,6 +14,15 @@ const TICKET_KEY = "cgw_panel_ticket";
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+/**
+ * 面板接口前缀：面板挂在 {panelPath}/ 下，接口就在 {panelPath}/api。
+ * 用 "." 相对当前文档地址求值，前缀随便改都不用动前端代码。
+ */
+function apiBase(): string {
+  const dir = new URL(".", location.href).pathname; // "/panel/"
+  return dir.replace(/\/+$/, "");                  // "/panel"
+}
+
 export interface HandshakeState {
   sid: string;
   key: CryptoKey;
@@ -82,7 +91,7 @@ async function deriveKey(priv: CryptoKey, serverPubB64: string, sid: string): Pr
 export async function ensureChannel(): Promise<HandshakeState> {
   if (state) return state;
 
-  const res = await fetch("/api/handshake", { headers: { accept: "application/json" } });
+  const res = await fetch(apiBase() + "/api/handshake", { headers: { accept: "application/json" } });
   if (!res.ok) throw new Error("握手失败：HTTP " + res.status);
   const info = (await res.json()) as {
     sid: string; ephemeralPub: string; identityPub: string; signature: string; fingerprint: string; initialized: boolean;
@@ -105,7 +114,7 @@ export async function ensureChannel(): Promise<HandshakeState> {
 
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const clientPub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
-  const done = await fetch("/api/handshake", {
+  const done = await fetch(apiBase() + "/api/handshake", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ sid: info.sid, clientPub: bytesToB64(clientPub) })
@@ -133,7 +142,7 @@ async function postEnvelope(payload: unknown): Promise<{ status: number; data: a
   const s = await ensureChannel();
   const iv = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)));
   const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, s.key, enc.encode(JSON.stringify(payload)));
-  const res = await fetch("/api", {
+  const res = await fetch(apiBase() + "/api", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ sid: s.sid, n: bytesToB64(iv), c: bytesToB64(new Uint8Array(ct)) })

@@ -2,23 +2,38 @@ import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { raw } from "../raw.ts";
 import { createSecureApi } from "../../panel/secure.ts";
+import { handlePanelApi } from "../../panel/api.ts";
 import type { AppContext } from "../../context.ts";
 
 export interface SecureApiOptions { ctx: AppContext }
 
 /**
- * 面板加密通道：
- *   GET  /api/handshake   公钥 + 身份签名（明文，无秘密）
- *   POST /api/handshake   交换临时公钥
- *   POST /api             AES-GCM 信封，内部转给动作式分发器
+ * 面板接口（全部挂在 panelPath 下，跟面板一起搬走，根域只留 /v1 与 /healthz）：
+ *
+ *   GET  {panelPath}/api/handshake   公钥 + 身份签名（明文，无秘密）
+ *   POST {panelPath}/api/handshake   交换临时公钥
+ *   POST {panelPath}/api             加密信封（action / query / body / ticket 都在密文里）
+ *   GET|POST {panelPath}/api?action= 旧的动作式接口，仅接受 X-Admin-Token（自动化/CI 用）
  */
 export default fp<SecureApiOptions>(async function secureApiPlugin(f: FastifyInstance, opts: SecureApiOptions) {
   const api = createSecureApi(opts.ctx);
-  const handler = raw(async (req, res) => {
-    if ((req.method ?? "GET").toUpperCase() === "GET") await api.get(req, res);
-    else await api.post(req, res);
+  const base = opts.ctx.cfg.panelPath;
+
+  const hsGet = raw(async (req, res) => api.handshakeGet(req, res));
+  const hsPost = raw(async (req, res) => api.handshakePost(req, res));
+
+  /* 加密通道；带 ?action= 的旧请求转给动作式分发器 */
+  const envelope = raw(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (url.searchParams.get("action")) {
+      await handlePanelApi(opts.ctx, req, res);
+      return;
+    }
+    await api.apiPost(req, res);
   });
-  f.get("/api/handshake", { onRequest: handler }, async () => {});
-  f.post("/api/handshake", { onRequest: handler }, async () => {});
-  f.post("/api", { onRequest: handler }, async () => {});
+
+  f.get(base + "/api/handshake", { onRequest: hsGet }, async () => {});
+  f.post(base + "/api/handshake", { onRequest: hsPost }, async () => {});
+  f.get(base + "/api", { onRequest: envelope }, async () => {});
+  f.post(base + "/api", { onRequest: envelope }, async () => {});
 }, { name: "cgw-secure-api" });

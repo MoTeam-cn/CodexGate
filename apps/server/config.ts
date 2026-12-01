@@ -37,12 +37,27 @@ function parseSignals(raw: string | undefined): EngineSignal[] {
   }
 }
 
+const RESERVED_PATHS = new Set(["/", "/v1", "/healthz", "/api", "/assets"]);
+
+/**
+ * 面板挂载路径：必须以 / 开头、不带结尾斜杠；不允许占用 /v1、/healthz 这类保留路径
+ * （面板要独立于根域，所以默认 /panel，改它需要重启）。
+ */
+export function normalizePanelPath(raw: string): string {
+  let p = String(raw ?? "").trim();
+  if (!p.startsWith("/")) p = "/" + p;
+  p = "/" + p.split("/").filter(Boolean).join("/");
+  if (p === "" || RESERVED_PATHS.has(p.toLowerCase())) p = "/panel";
+  return p;
+}
+
 export function loadConfig(env: Env): Config {
   const cfg: Config = {
     port: num(env.PORT, 8787),
     host: env.HOST ?? "0.0.0.0",
     publicUrl: stripSlash(env.PUBLIC_URL ?? ""),
     dataDir: path.resolve(env.DATA_DIR ?? "./data"),
+    panelPath: normalizePanelPath(env.PANEL_PATH ?? "/panel"),
     secret: env.SECRET ?? "",
 
     upstreamBase: stripSlash(env.UPSTREAM_BASE ?? CHATGPT_CODEX_BASE_URL),

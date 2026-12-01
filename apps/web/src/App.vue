@@ -37,13 +37,16 @@ const VIEWS: Array<{ key: string; label: string; comp: any }> = [
 type Stage = "checking" | "setup" | "login" | "ready" | "fatal";
 const stage = ref<Stage>("checking");
 const fatal = ref("");
+/** 403：有身份但被拒（票据吊销等），单独一屏，不静默重试 */
+const forbidden = ref("");
 
 const isMobile = useIsMobile();
 const { current, go: routeGo } = useHashRoute(VIEWS.map((v) => v.key), "overview");
 const drawerOpen = ref(false);
 
 const menuOptions = computed(() => VIEWS.map((v) => ({ key: v.key, label: v.label })));
-const viewComp = computed(() => VIEWS.find((v) => v.key === current.value)?.comp ?? Overview);
+/** 未知路由 → 404 页（绝不兜底首页） */
+const viewComp = computed(() => VIEWS.find((v) => v.key === current.value)?.comp ?? null);
 const currentLabel = computed(() => VIEWS.find((v) => v.key === current.value)?.label ?? "");
 
 const themeOverrides = {
@@ -80,6 +83,7 @@ async function boot(): Promise<void> {
 }
 
 async function logout(): Promise<void> {
+  forbidden.value = "";
   try {
     await authApi.logout();
   } catch { /* 忽略 */ }
@@ -91,6 +95,7 @@ async function logout(): Promise<void> {
 
 /** 切页：写 hash（刷新后回到同一页）+ 顶部进度条脉冲 */
 function go(key: string): void {
+  forbidden.value = "";
   if (key !== current.value) netPulse();
   routeGo(key);
   drawerOpen.value = false;
@@ -101,6 +106,9 @@ onMounted(() => { void boot(); });
 /* 让设置页里"退出登录"能回到登录态 */
 defineExpose({ logout });
 window.addEventListener("cgw:logout", () => void logout());
+window.addEventListener("cgw:forbidden", (e: Event) => {
+  forbidden.value = (e as CustomEvent).detail || "没有访问权限";
+});
 </script>
 
 <template>
@@ -133,6 +141,14 @@ window.addEventListener("cgw:logout", () => void logout());
 
               <Setup v-else-if="stage === 'setup'" @done="boot()" />
               <Login v-else-if="stage === 'login'" @done="boot()" />
+
+              <Forbidden
+                v-else-if="forbidden"
+                :message="forbidden"
+                @login="() => { forbidden = ''; void logout(); }"
+              />
+
+              <NotFound v-else-if="!viewComp" @home="go('overview')" />
 
               <Transition v-else name="fade" mode="out-in" appear>
                 <component :is="viewComp" :key="current" />
