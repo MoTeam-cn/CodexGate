@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { spawnSync as spawnSync2 } from "node:child_process";
 import path from "node:path";
@@ -75,6 +76,83 @@ async function unitTests(): Promise<void> {
     }
   }
 
+  console.log("\n[unit] 落盘加密（vault）");
+  {
+    const dir = mkTmp("vault-");
+    const { sealString, openString, sealNullable, openNullable, forgetMasterKey } = await import("../server/crypto/vault.ts");
+    const sealed = sealString(dir, "sk-secret-token", "accounts:1:access_token");
+    ok(sealed.startsWith("enc1:"), "密文带版本前缀");
+    ok(!sealed.includes("sk-secret-token"), "密文里看不到明文");
+    eq(openString(dir, sealed, "accounts:1:access_token"), "sk-secret-token", "能解回明文");
+    let threw = false;
+    try {
+      openString(dir, sealed, "accounts:2:access_token");
+    } catch {
+      threw = true;
+    }
+    ok(threw, "AAD 不一致时解密失败（防密文搬家）");
+    eq(sealNullable(dir, "", "x"), null, "空值不加密");
+    eq(openNullable(dir, null, "x"), null, "空密文返回 null");
+    ok(fs.existsSync(path.join(dir, "master.key")), "主密钥已落盘");
+    forgetMasterKey();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  console.log("\n[unit] 面板凭据（scrypt / 票据）");
+  {
+    const dir = mkTmp("admin-");
+    const db = openDb2(dir);
+    const { isInitialized, setAdminPassword, verifyAdminPassword, issueTicket, checkTicket, revokeAllTickets, resetAdmin, ticketCount } = await import("../server/store/admin.ts");
+    ok(!isInitialized(db), "初始状态未初始化");
+    setAdminPassword(db, "hunter2hunter2");
+    ok(isInitialized(db), "设口令后已初始化");
+    ok(verifyAdminPassword(db, "hunter2hunter2"), "正确口令通过");
+    ok(!verifyAdminPassword(db, "wrong-password"), "错误口令拒绝");
+    const row = db.raw.prepare("SELECT hash FROM panel_admin WHERE id = 1").get() as any;
+    ok(!String(row.hash).includes("hunter2"), "库里只有哈希，没有明文口令");
+    const ticket = issueTicket(db, "test");
+    ok(checkTicket(db, ticket), "票据校验通过");
+    ok(!checkTicket(db, "nope"), "伪造票据拒绝");
+    setAdminPassword(db, "another-pass-1");
+    ok(!checkTicket(db, ticket), "改口令吊销所有票据");
+    resetAdmin(db);
+    ok(!isInitialized(db) && ticketCount(db) === 0, "reset-key 后回到未初始化");
+    db.raw.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  console.log("\n[unit] 面板加密通道（ECDH + HKDF + AES-GCM）");
+  {
+    const dir = mkTmp("hs-");
+    const { beginHandshake, completeHandshake, getSession, sealForSession, openFromSession, identityFingerprint, resetHandshakeState } = await import("../server/crypto/handshake.ts");
+    const hs = beginHandshake(dir);
+    ok(hs.sid.length > 10 && hs.ephemeralPub.length > 40, "拿到 sid 与临时公钥");
+    ok(identityFingerprint(dir).includes(" "), "身份指纹按 4 位分组便于核对");
+
+    const ecdh = crypto.createECDH("prime256v1");
+    ecdh.generateKeys();
+    ok(completeHandshake(hs.sid, ecdh.getPublicKey().toString("base64")), "握手完成");
+    const session = getSession(hs.sid)!;
+    ok(!!session.key, "会话密钥已推导");
+
+    /* 客户端侧同样推导，验证双向可解 */
+    const shared = ecdh.computeSecret(Buffer.from(hs.ephemeralPub, "base64"));
+    const clientKey = Buffer.from(crypto.hkdfSync("sha256", shared, Buffer.from(hs.sid, "utf8"), Buffer.from("codexgate-panel-v1", "utf8"), 32));
+    eq(clientKey.toString("hex"), session.key!.toString("hex"), "双方推导出同一把会话密钥");
+
+    const sealed = sealForSession(session, { hello: "世界" });
+    const buf = Buffer.from(sealed.c, "base64");
+    const dec = crypto.createDecipheriv("aes-256-gcm", clientKey, Buffer.from(sealed.n, "base64"));
+    dec.setAuthTag(buf.subarray(0, 16));
+    const plain = Buffer.concat([dec.update(buf.subarray(16)), dec.final()]).toString("utf8");
+    eq(JSON.parse(plain).hello, "世界", "服务端密文客户端能解（响应也是密文）");
+
+    const back = { n: sealed.n, c: sealed.c };
+    eq(openFromSession(session, back).hello, "世界", "服务端也能解自己的信封");
+    resetHandshakeState(dir);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   console.log("\n[unit] 生图自检（/images/generations）");
   {
     const dir = mkTmp("img-");
@@ -148,12 +226,12 @@ async function unitTests(): Promise<void> {
   console.log("\n[unit] 顶部加载进度（请求计数）");
   {
     const g: any = globalThis;
-    const oldFetch = g.fetch;
     const oldStorage = g.localStorage;
     g.localStorage = { getItem: () => "t", setItem: () => {}, removeItem: () => {} };
-    g.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
     const net = await import("../web/src/composables/useNetActivity.ts");
     const api = await import("../web/src/api.ts");
+    /* 传输层注入：不跑真加密，只测请求计数 */
+    api.setTransport(async () => ({ ok: true }));
     const n = net.useNetActivity();
     eq(n.active.value, false, "空闲时进度条不显示");
     const p1 = api.call("overview");
@@ -166,7 +244,7 @@ async function unitTests(): Promise<void> {
     eq(n.progress.value, 100, "结束时补满到 100%");
     await new Promise((r) => setTimeout(r, 420));
     eq(n.progress.value, 0, "稍后自动淡出复位");
-    g.fetch = oldFetch;
+    api.setTransport(null);
     g.localStorage = oldStorage;
   }
 
@@ -174,7 +252,6 @@ async function unitTests(): Promise<void> {
   {
     /* 用桩 fetch 跑一遍 useProbe：确认 12 个模型只露 6 个、搜索有效、每个模型独立 loading */
     const g: any = globalThis;
-    const oldFetch = g.fetch;
     const oldStorage = g.localStorage;
     g.localStorage = { getItem: () => "t", setItem: () => {}, removeItem: () => {} };
     const modelsBody = {
@@ -185,18 +262,17 @@ async function unitTests(): Promise<void> {
       fetchedAt: 1796105000, source: "account"
     };
     const seen: string[] = [];
-    g.fetch = async (url: any, init?: any) => {
-      const u = String(url);
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      seen.push(u.replace(/^.*action=/, "") + (body.model ? " [" + body.model + "]" : ""));
-      const json = (o: any) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
-      if (u.includes("models.refresh")) return json({ ok: true, count: 12, message: "已更新", tookMs: 1234, models: modelsBody });
-      if (u.includes("account.probe")) {
-        return json({ accountId: 1, model: body.model, servedModel: body.model, ttftMs: 210, at: 1796105000, ok: true, latencyMs: 480, status: 200, degraded: false, message: "通过", challenge: "A:", expected: "49", got: "49" });
+    const apiMod = await import("../web/src/api.ts");
+    apiMod.setTransport(async (payload: any) => {
+      const body = payload.body ?? {};
+      seen.push(payload.action + (body.model ? " [" + body.model + "]" : ""));
+      if (payload.action === "models.refresh") return { ok: true, count: 12, message: "已更新", tookMs: 1234, models: modelsBody };
+      if (payload.action === "account.probe") {
+        return { accountId: 1, model: body.model, servedModel: body.model, ttftMs: 210, at: 1796105000, ok: true, latencyMs: 480, status: 200, degraded: false, message: "通过", challenge: "A:", expected: "49", got: "49" };
       }
-      if (u.includes("action=models")) return json(modelsBody);
-      return json({ ok: true });
-    };
+      if (payload.action === "models") return modelsBody;
+      return { ok: true };
+    });
     const { useProbe } = await import("../web/src/composables/useProbe.ts");
     const p = useProbe(() => {});
     await p.openFor({ id: 1, name: "a", status: "active", authMode: "oauth" } as any);
@@ -216,7 +292,7 @@ async function unitTests(): Promise<void> {
     ok(!p.isProbing("gpt-6.2-3"), "结束后 loading 复位");
     eq(p.result.value?.ttftMs, 210, "结果里带首字耗时");
     ok(seen.includes("models.refresh"), "打开弹窗会刷新该账号模型");
-    g.fetch = oldFetch;
+    apiMod.setTransport(null);
     g.localStorage = oldStorage;
   }
 
@@ -476,6 +552,78 @@ async function unitTests(): Promise<void> {
 }
 
 async function smokeTests(): Promise<void> {
+  console.log("\n[integration] 面板初始化与登录（/api 加密通道）");
+  {
+    const dir = mkTmp("setup-");
+    const mock = await startMock2();
+    const app = await createApp({
+      PORT: "0", HOST: "127.0.0.1", DATA_DIR: dir, UPSTREAM_BASE: mock.url,
+      IP_CHECK: "off", ADMIN_TOKEN: "", CG_ENV_FILE: "", CG_CONFIG: path.join(TMPBASE, "test-config-secure.yaml"),
+      LOG_LEVEL: "error", PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999"
+    });
+    const base = "http://" + (await app.listen(0, "127.0.0.1"));
+    const { PanelClient } = await import("./panel-client.ts");
+
+    /* 1) 旧接口在没令牌时必须是 401 */
+    const legacy = await fetch(base + "/panel/api?action=overview");
+    eq(legacy.status, 401, "未登录访问 /panel/api 被拒（401）");
+
+    /* 2) 握手 + 签名校验 */
+    const c = new PanelClient(base);
+    await c.handshake();
+    ok(c.fingerprint.length > 10, "握手返回身份指纹");
+    ok(!c.initialized, "首次访问：未初始化");
+    ok(await c.verifySignature(), "身份签名覆盖 sid + 临时公钥，可被验签");
+
+    /* 3) 未初始化时普通动作被拒 */
+    const before = await c.call({ action: "overview" });
+    eq(before.status, 401, "未初始化时普通动作 401");
+
+    /* 4) 初始化 */
+    const weak = await c.call({ action: "auth.setup", body: { password: "123" } });
+    eq(weak.status, 400, "口令太短被拒");
+    const setup = await c.call({ action: "auth.setup", body: { password: "init-pass-2026" } });
+    eq(setup.status, 200, "初始化成功");
+    ok(!!setup.data.ticket, "初始化后直接给出持久票据");
+    const st = await c.call({ action: "sys.status" });
+    ok(st.data.initialized === true && st.data.authed === true, "初始化后已认证");
+    const twice = await c.call({ action: "auth.setup", body: { password: "another-pass" } });
+    eq(twice.status, 409, "重复初始化被拒（409）");
+
+    /* 5) 加密通道下能正常调面板动作 */
+    const ov = await c.call({ action: "overview" });
+    eq(ov.status, 200, "加密信封里调 overview 成功");
+    ok(typeof ov.data.accounts?.total === "number", "返回的是正常业务数据");
+
+    /* 6) 票据自动登录（相当于服务重启后再来） */
+    const c2 = new PanelClient(base);
+    await c2.handshake();
+    c2.ticket = setup.data.ticket;
+    const relog = await c2.call({ action: "sys.status" });
+    ok(relog.data.authed === true, "带票据的会话自动认证");
+    const viaLogin = await c2.call({ action: "auth.login", body: {} });
+    eq(viaLogin.status, 200, "票据登录成功");
+
+    /* 7) 错口令拒绝 + 改口令 */
+    const c3 = new PanelClient(base);
+    await c3.handshake();
+    const bad = await c3.call({ action: "auth.login", body: { password: "nope-nope-nope" } });
+    eq(bad.status, 401, "错误口令 401");
+    const wrongCur = await c.call({ action: "auth.password", body: { current: "nope", next: "brand-new-pass" } });
+    eq(wrongCur.status, 401, "改口令要求当前口令正确");
+    const changed = await c.call({ action: "auth.password", body: { current: "init-pass-2026", next: "brand-new-pass" } });
+    eq(changed.status, 200, "改口令成功");
+    const oldTicket = new PanelClient(base);
+    await oldTicket.handshake();
+    oldTicket.ticket = setup.data.ticket;
+    const dead = await oldTicket.call({ action: "sys.status" });
+    ok(dead.data.authed !== true, "改口令后旧票据失效");
+
+    await app.close();
+    await mock.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   console.log("\n[smoke] 端到端");
   const tmp = mkTmp("cgw-");
   const mock = await startMock();

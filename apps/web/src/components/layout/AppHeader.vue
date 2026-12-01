@@ -14,7 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "go", key: string): void;
   (e: "open-drawer"): void;
-  (e: "open-token"): void;
+  (e: "logout"): void;
 }>();
 
 const { pending, active, label } = useNetActivity();
@@ -46,7 +46,7 @@ const { pending, active, label } = useNetActivity();
       </n-tooltip>
 
       <n-tag v-if="authed" size="small" type="success" :bordered="false">已登录</n-tag>
-      <n-button v-if="authed" size="tiny" quaternary @click="emit('open-token')">密钥</n-button>
+      <n-button v-if="authed" size="tiny" quaternary @click="emit('logout')">退出</n-button>
     </div>
 
     <div v-if="!isMobile && authed" class="app-header-nav">

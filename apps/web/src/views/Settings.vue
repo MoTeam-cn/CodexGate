@@ -4,6 +4,7 @@ import AdvancedSection from "../components/settings/AdvancedSection.vue";
 import ModelSection from "../components/settings/ModelSection.vue";
 import NetworkSection from "../components/settings/NetworkSection.vue";
 import RestartSection from "../components/settings/RestartSection.vue";
+import SecuritySection from "../components/settings/SecuritySection.vue";
 import { useSettings } from "../composables/useSettings";
 import { copyText } from "../ui";
 
@@ -69,6 +70,11 @@ const {
               请求没写 model 时用并集里第一个；探活在「模型/探活」弹窗里从该账号的列表里选。
             </n-alert>
           </n-space>
+        </n-collapse-item>
+
+        <n-collapse-item title="安全（口令 / 指纹）" name="security">
+          <template #header-extra><n-tag size="tiny" :bordered="false">安全</n-tag></template>
+          <SecuritySection />
         </n-collapse-item>
 
         <n-collapse-item title="高级（谨慎修改）" name="advanced">

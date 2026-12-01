@@ -37,5 +37,5 @@ export default fp<HealthOptions>(async function healthPlugin(f: FastifyInstance,
     h2: opts.ctx.cfg.transportAlpn.trim().toLowerCase().startsWith("h2")
   }));
 
-  f.get("/", async (_request, reply) => reply.redirect("/panel", 302));
+  /* 根路径由 panel-static 接管（前端哈希路由 #/xxx） */
 }, { name: "cgw-health" });

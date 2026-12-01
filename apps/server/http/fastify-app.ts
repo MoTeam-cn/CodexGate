@@ -6,6 +6,7 @@ import { sendError } from "./respond.ts";
 import healthPlugin from "./plugins/health.ts";
 import v1Plugin from "./plugins/v1.ts";
 import panelApiPlugin from "./plugins/panel-api.ts";
+import secureApiPlugin from "./plugins/secure-api.ts";
 import panelStaticPlugin from "./plugins/panel-static.ts";
 import type { AppContext } from "../context.ts";
 
@@ -19,8 +20,9 @@ const FALLBACK_HTML = path.resolve(HERE, "../panel/panel.html");
  * 结构（全部走插件，方便单测与复用）：
  *   healthPlugin        /healthz、/            （普通 handler + response schema）
  *   v1Plugin            /v1/**                 （SSE/自管 body 的路由用 route 级 onRequest 抢流）
- *   panelApiPlugin      /panel/api             （动作式端点，body 自管）
- *   panelStaticPlugin   /panel、/panel/*       （@fastify/static 或回退单页）
+ *   panelApiPlugin      /panel/api             （动作式端点，保留给自动化/兼容）
+ *   secureApiPlugin     /api/**                （加密通道 + 初始化/登录）
+ *   panelStaticPlugin   /、/*                  （面板挂在根路径，哈希路由 #/xxx）
  *
  * 唯一一个全局 hook 是 WS 升级拒绝 —— 任何路径都可能来 WebSocket，必须统一降级。
  */
@@ -49,6 +51,7 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
   f.register(healthPlugin, { ctx, distDir: DIST });
   f.register(v1Plugin, { ctx });
   f.register(panelApiPlugin, { ctx });
+  f.register(secureApiPlugin, { ctx });
   f.register(panelStaticPlugin, { distDir: DIST, fallbackHtml: FALLBACK_HTML });
 
   f.setErrorHandler((error, request, reply) => {

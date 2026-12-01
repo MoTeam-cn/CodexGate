@@ -145,8 +145,9 @@ volumes:
 > echo <带 read:packages 的 PAT> | docker login ghcr.io -u <你的用户名> --password-stdin
 > ```
 
-面板：`http://<host>:8787/panel`。前端走**哈希路由**，刷新不会丢当前页：
-`/panel#/accounts`、`#/keys`、`#/logs`、`#/settings`、`#/overview`、`#/sticky`、`#/runtime`。
+面板：`http://<host>:8787/`**（首次访问会让你设置面板口令）**。前端是哈希路由，刷新不会丢当前页：
+`/#/accounts`、`#/keys`、`#/logs`、`#/settings`、`#/overview`、`#/sticky`、`#/runtime`。
+老地址 `/panel` 会 302 跳回 `/`。
 首次启动会在 `/data/config.yaml` 生成带注释的配置；改「需重启」的项要重建容器。
 
 自建镜像：
@@ -155,6 +156,24 @@ volumes:
 docker build -t codexgate:local .
 docker run -d -p 8787:8787 -e ADMIN_TOKEN=dev -v "$PWD/data:/data" codexgate:local
 ```
+
+## 初始化与登录（没有环境变量密钥）
+
+第一次打开网页会让你**设置面板口令**：口令只以 scrypt 哈希存库，服务端也拿不回明文。
+浏览器与服务器之间的所有请求都走 **ECDH(P-256) + HKDF + AES-256-GCM** 加密通道，
+口令和令牌都不以明文出现（详见 [docs/security.md](docs/security.md)）。
+
+忘了口令（只能命令行重置）：
+
+```bash
+node server/cli.ts status          # 是否初始化 / 身份指纹 / 票据数
+node server/cli.ts reset-key       # 清口令 → 下次访问重新初始化
+node server/cli.ts set-key <口令>   # 直接设新口令
+node server/cli.ts reset-all --yes # 彻底重置（删库 + 主密钥 + 身份密钥）
+```
+
+登录后可在「设置 → 安全」里改口令、退出登录、查看服务器身份指纹。
+`ADMIN_TOKEN` 环境变量只保留给自动化/CI，正常部署不要设。
 
 ## 配置：config.yaml（分可热更 / 需重启）
 

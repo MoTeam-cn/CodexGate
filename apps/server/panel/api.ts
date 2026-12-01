@@ -24,16 +24,29 @@ const EDITS: Record<string, string> = {
   modelAuditMode: "modelAuditMode", imageModel: "imageModel"
 };
 
-export async function handlePanelApi(ctx: AppContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
+/** 加密通道下由 secure.ts 预先解析好的请求（跳过头部校验与读流） */
+export interface PanelPre {
+  action: string;
+  body: any;
+  authed: boolean;
+  url: string;
+}
+
+export async function handlePanelApi(
+  ctx: AppContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  pre?: PanelPre
+): Promise<void> {
   const { db, cfg } = ctx;
-  if (!adminAuthorized(db, cfg, req)) {
-    sendError(res, { status: 401, code: "panel_unauthorized", type: "authentication_error", message: "面板密钥无效（X-Admin-Token）" });
+  if (!pre?.authed && !adminAuthorized(db, cfg, req)) {
+    sendError(res, { status: 401, code: "panel_unauthorized", type: "authentication_error", message: "面板未登录（用面板口令登录，或给自动化留的 X-Admin-Token）" });
     return;
   }
-  const url = new URL(req.url ?? "/panel/api", "http://localhost");
-  const action = url.searchParams.get("action") ?? "";
-  const isPost = (req.method ?? "GET").toUpperCase() === "POST";
-  const body: any = isPost ? await readJson(req, 4 * 1024 * 1024).catch(() => ({})) : {};
+  const url = new URL(pre?.url ?? req.url ?? "/panel/api", "http://localhost");
+  const action = pre?.action ?? url.searchParams.get("action") ?? "";
+  const isPost = pre ? pre.body !== undefined : (req.method ?? "GET").toUpperCase() === "POST";
+  const body: any = pre ? pre.body ?? {} : isPost ? await readJson(req, 4 * 1024 * 1024).catch(() => ({})) : {};
 
   try {
     switch (action) {

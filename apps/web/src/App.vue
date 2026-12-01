@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from "vue";
 import {
-  NAlert, NButton, NCard, NConfigProvider, NDialogProvider, NDrawer, NDrawerContent,
-  NForm, NFormItem, NInput, NMenu, NMessageProvider,
-  NModal, NNotificationProvider, NSpin, darkTheme, dateZhCN, zhCN
+  NButton, NCard, NConfigProvider, NDialogProvider, NDrawer, NDrawerContent,
+  NMenu, NMessageProvider, NNotificationProvider, NSpin, darkTheme, dateZhCN, zhCN
 } from "naive-ui";
 import AppHeader from "./components/layout/AppHeader.vue";
 import ProgressTop from "./components/layout/ProgressTop.vue";
 import UiBridge from "./components/UiBridge.vue";
-import { UnauthorizedError, call, clearToken, getToken, setToken } from "./api";
+import Login from "./views/Login.vue";
+import Setup from "./views/Setup.vue";
+import { authApi, call, dropChannel, ensureChannel, setTicket } from "./api";
 import { useHashRoute } from "./composables/useHashRoute.ts";
 import { netPulse } from "./composables/useNetActivity.ts";
 import { useIsMobile } from "./useMedia";
@@ -32,77 +33,74 @@ const VIEWS: Array<{ key: string; label: string; comp: any }> = [
   { key: "settings", label: "设置", comp: Settings }
 ];
 
+/** 启动流程：握手 → 判断是否初始化 → 票据/口令登录 → 进面板 */
+type Stage = "checking" | "setup" | "login" | "ready" | "fatal";
+const stage = ref<Stage>("checking");
+const fatal = ref("");
+
 const isMobile = useIsMobile();
 const { current, go: routeGo } = useHashRoute(VIEWS.map((v) => v.key), "overview");
-const authed = ref(false);
-const checking = ref(true);
 const drawerOpen = ref(false);
-const tokenModal = ref(false);
-const tokenInput = ref("");
-const loginError = ref("");
-const loginInput = ref("");
 
 const menuOptions = computed(() => VIEWS.map((v) => ({ key: v.key, label: v.label })));
 const viewComp = computed(() => VIEWS.find((v) => v.key === current.value)?.comp ?? Overview);
 const currentLabel = computed(() => VIEWS.find((v) => v.key === current.value)?.label ?? "");
 
 const themeOverrides = {
-  common: {
-    primaryColor: "#4c8dff",
-    primaryColorHover: "#6ba1ff",
-    primaryColorPressed: "#3b78e0",
-    borderRadius: "8px"
-  },
+  common: { primaryColor: "#4c8dff", primaryColorHover: "#6ba1ff", primaryColorPressed: "#3b78e0", borderRadius: "8px" },
   Card: { paddingSmall: isMobile.value ? "10px 12px" : "16px 18px" }
 };
 
-async function verify(): Promise<boolean> {
-  if (!getToken()) { authed.value = false; checking.value = false; return false; }
+async function boot(): Promise<void> {
+  stage.value = "checking";
   try {
-    await call("overview");
-    authed.value = true;
-    loginError.value = "";
-    return true;
-  } catch (e) {
-    if (e instanceof UnauthorizedError) {
-      clearToken();
-      authed.value = false;
-      loginError.value = "密钥无效，请重新输入";
-    } else {
-      loginError.value = errText(e);
-      authed.value = false;
+    await ensureChannel();
+    const st = await authApi.status();
+    if (!st.initialized) {
+      stage.value = "setup";
+      return;
     }
-    return false;
-  } finally {
-    checking.value = false;
+    if (st.authed) {
+      stage.value = "ready";
+      return;
+    }
+    /* 会话没认证：试试持久票据自动登录 */
+    try {
+      const r = await authApi.loginWithTicket();
+      if (r?.ticket) setTicket(r.ticket);
+      stage.value = "ready";
+      return;
+    } catch {
+      stage.value = "login";
+    }
+  } catch (e) {
+    fatal.value = errText(e);
+    stage.value = "fatal";
   }
 }
 
-function submitLogin(): void {
-  const v = loginInput.value.trim();
-  if (!v) { toast.warn("先填面板密钥"); return; }
-  setToken(v);
-  loginInput.value = "";
-  void verify().then((ok) => { if (ok) toast.success("已登录"); });
+async function logout(): Promise<void> {
+  try {
+    await authApi.logout();
+  } catch { /* 忽略 */ }
+  setTicket("");
+  dropChannel();
+  stage.value = "login";
+  toast.success("已退出登录");
 }
 
-function submitTokenChange(): void {
-  const v = tokenInput.value.trim();
-  if (!v) return;
-  setToken(v);
-  tokenModal.value = false;
-  tokenInput.value = "";
-  void verify().then((ok) => { if (ok) toast.success("密钥已更新"); });
-}
-
-/** 切页：写 hash（刷新后能回到同一页）+ 给顶部进度条一个脉冲 */
+/** 切页：写 hash（刷新后回到同一页）+ 顶部进度条脉冲 */
 function go(key: string): void {
   if (key !== current.value) netPulse();
   routeGo(key);
   drawerOpen.value = false;
 }
 
-onMounted(() => { void verify(); });
+onMounted(() => { void boot(); });
+
+/* 让设置页里"退出登录"能回到登录态 */
+defineExpose({ logout });
+window.addEventListener("cgw:logout", () => void logout());
 </script>
 
 <template>
@@ -115,39 +113,26 @@ onMounted(() => { void verify(); });
 
           <div class="app-shell">
             <AppHeader
-              :authed="authed"
+              :authed="stage === 'ready'"
               :is-mobile="isMobile"
               :current="current"
               :current-label="currentLabel"
               :menu-options="menuOptions"
               @go="go"
               @open-drawer="drawerOpen = true"
-              @open-token="tokenModal = true"
+              @logout="logout"
             />
 
             <main class="app-main" :style="{ padding: isMobile ? '10px' : '16px 20px' }">
-              <n-spin v-if="checking" size="large" style="display: block; margin: 80px auto" />
+              <n-spin v-if="stage === 'checking'" size="large" style="display: block; margin: 80px auto" />
 
-              <n-card v-else-if="!authed" size="small" title="面板登录" :style="{ maxWidth: '420px', margin: '40px auto' }">
-                <n-form @submit.prevent="submitLogin">
-                  <n-form-item label="面板密钥" :show-feedback="false">
-                    <n-input
-                      v-model:value="loginInput"
-                      type="password"
-                      show-password-on="click"
-                      placeholder="cgk_... 或 ADMIN_TOKEN"
-                      @keyup.enter="submitLogin"
-                    />
-                  </n-form-item>
-                  <n-alert v-if="loginError" type="error" :bordered="false" style="margin-top: 10px">
-                    {{ loginError }}
-                  </n-alert>
-                  <n-button type="primary" block style="margin-top: 12px" @click="submitLogin">进入面板</n-button>
-                  <div class="dim" style="margin-top: 10px; font-size: 12px">
-                    首次启动时日志里会打印 cgk_ 开头的密钥，也可以用 ADMIN_TOKEN 固定。
-                  </div>
-                </n-form>
+              <n-card v-else-if="stage === 'fatal'" size="small" title="无法连接服务器" :style="{ maxWidth: '460px', margin: '48px auto' }">
+                <div class="dim">{{ fatal }}</div>
+                <n-button style="margin-top: 12px" @click="boot()">重试</n-button>
               </n-card>
+
+              <Setup v-else-if="stage === 'setup'" @done="boot()" />
+              <Login v-else-if="stage === 'login'" @done="boot()" />
 
               <Transition v-else name="fade" mode="out-in" appear>
                 <component :is="viewComp" :key="current" />
@@ -160,21 +145,6 @@ onMounted(() => { void verify(); });
               <n-menu :value="current" :options="menuOptions" @update:value="go" />
             </n-drawer-content>
           </n-drawer>
-
-          <n-modal
-            v-model:show="tokenModal"
-            preset="card"
-            title="更换面板密钥"
-            :style="{ maxWidth: '420px', width: '92vw' }"
-          >
-            <n-input v-model:value="tokenInput" type="password" show-password-on="click" placeholder="cgk_..." @keyup.enter="submitTokenChange" />
-            <template #footer>
-              <div style="display: flex; justify-content: flex-end; gap: 8px">
-                <n-button @click="tokenModal = false">取消</n-button>
-                <n-button type="primary" @click="submitTokenChange">保存</n-button>
-              </div>
-            </template>
-          </n-modal>
         </n-notification-provider>
       </n-dialog-provider>
     </n-message-provider>

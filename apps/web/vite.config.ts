@@ -1,9 +1,9 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
-/** 面板挂在 /panel/ 下，产物被 Fastify 直接读盘托管（无需静态插件） */
+/** 面板挂在站点根路径，前端自己用哈希路由（/#/accounts），刷新不会丢页 */
 export default defineConfig({
-  base: "/panel/",
+  base: "/",
   plugins: [vue()],
   build: {
     outDir: "dist",
@@ -12,6 +12,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: { "/panel/api": "http://127.0.0.1:8787" }
+    proxy: { "/api": "http://127.0.0.1:8787", "/panel/api": "http://127.0.0.1:8787" }
   }
 });

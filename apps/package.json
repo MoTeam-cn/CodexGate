@@ -16,7 +16,9 @@
     "web:dev": "npm --prefix web run dev",
     "build": "npm run web:build",
     "fromzero": "npm install && npm run web:install && npm run web:build",
-    "test:watch": "node --watch test/run-all.ts"
+    "test:watch": "node --watch test/run-all.ts",
+    "cli": "node server/cli.ts",
+    "reset-key": "node server/cli.ts reset-key"
   },
   "dependencies": {
     "fastify": "^5.12.8",

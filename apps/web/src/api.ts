@@ -1,76 +1,63 @@
 import { netBegin, netEnd } from "./composables/useNetActivity.ts";
+import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "./crypto/channel.ts";
 
-/** 面板 API：所有数据都从 /panel/api?action=... 取，令牌放 localStorage */
-const TOKEN_KEY = "cgw_admin_token";
-
-export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) ?? "";
-}
-
-export function setToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token.trim());
-}
-
-export function clearToken(): void {
-  localStorage.removeItem(TOKEN_KEY);
-}
+/**
+ * 面板 API 客户端。
+ *
+ * 传输全部走 /api 的加密信封（见 crypto/channel.ts）：
+ * 请求体里有 action / query / body，响应也是密文。**没有任何明文令牌头**。
+ * 认证靠握手后签发的持久票据（localStorage），口令只在初始化/登录时出现一次。
+ */
+export { authApi, dropChannel, ensureChannel, forgetPin, getFingerprint, getPinnedFingerprint, getTicket, setTicket, setTransport };
 
 export class UnauthorizedError extends Error {
+  constructor(message = "需要登录面板") {
+    super(message);
+  }
+}
+
+/** 未初始化：前端要切到初始化页 */
+export class NotInitializedError extends Error {
   constructor() {
-    super("面板密钥无效");
+    super("系统还没初始化");
+  }
+}
+
+function toError(e: unknown): Error {
+  if (e instanceof ChannelError) {
+    if (e.code === "login_required" || e.code === "unauthorized") return new UnauthorizedError(e.message);
+    if (e.code === "not_initialized") return new NotInitializedError();
+    return new Error(e.message);
+  }
+  return e instanceof Error ? e : new Error(String(e));
+}
+
+async function secure<T>(action: string, body?: unknown, query?: Record<string, unknown>): Promise<T> {
+  try {
+    return (await secureCall({ action, body, query })) as T;
+  } catch (e) {
+    throw toError(e);
   }
 }
 
 export async function call<T = any>(action: string, body?: unknown): Promise<T> {
   netBegin();
   try {
-    return await callInner<T>(action, body);
+    return await secure<T>(action, body);
   } finally {
     netEnd();
   }
-}
-
-async function callInner<T = any>(action: string, body?: unknown): Promise<T> {
-  const init: RequestInit = {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "x-admin-token": getToken() }
-  };
-  if (body !== undefined) {
-    (init.headers as Record<string, string>)["content-type"] = "application/json";
-    init.body = JSON.stringify(body);
-  }
-  const res = await fetch("/panel/api?action=" + encodeURIComponent(action), init);
-  if (res.status === 401) throw new UnauthorizedError();
-  const text = await res.text();
-  let data: any;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    throw new Error("接口返回非 JSON：" + text.slice(0, 120));
-  }
-  if (res.status >= 400 && !data?.ok) {
-    throw new Error(data?.error?.message ?? data?.message ?? "请求失败 " + res.status);
-  }
-  return data as T;
 }
 
 export async function callQuery<T = any>(action: string, query: Record<string, string | number | undefined>): Promise<T> {
   netBegin();
   try {
-    return await callQueryInner<T>(action, query);
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") clean[k] = v;
+    return await secure<T>(action, undefined, clean);
   } finally {
     netEnd();
   }
-}
-
-async function callQueryInner<T = any>(action: string, query: Record<string, string | number | undefined>): Promise<T> {
-  const qs = new URLSearchParams({ action });
-  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") qs.set(k, String(v));
-  const res = await fetch("/panel/api?" + qs.toString(), { headers: { "x-admin-token": getToken() } });
-  if (res.status === 401) throw new UnauthorizedError();
-  const data = await res.json();
-  if (res.status >= 400) throw new Error(data?.error?.message ?? data?.message ?? "请求失败 " + res.status);
-  return data as T;
 }
 
 export interface OAuthResult {

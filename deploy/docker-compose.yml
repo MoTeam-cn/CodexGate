@@ -7,8 +7,8 @@ services:
     ports:
       - "8787:8787"
     environment:
-      # 面板密钥（务必改掉）
-      ADMIN_TOKEN: "cgk-please-change-me"
+      # 面板口令不在这里设：首次打开网页时自己设（存 scrypt 哈希）
+      # ADMIN_TOKEN 仅给自动化/CI 用，正常部署留空
       # 出口自检：off / warn / block
       IP_CHECK: warn
       TZ: Asia/Shanghai

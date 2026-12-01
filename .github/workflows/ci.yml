@@ -28,4 +28,4 @@ jobs:
           IP_CHECK=off PORT=8899 ADMIN_TOKEN=ci DATA_DIR=./.ci-data node server/index.ts > server.log 2>&1 &
           sleep 3
           curl -fsS http://127.0.0.1:8899/healthz
-          curl -fsS http://127.0.0.1:8899/panel | grep -q CodexGate
+          curl -fsS http://127.0.0.1:8899/ | grep -q CodexGate

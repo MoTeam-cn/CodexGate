@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { NAlert, NButton, NInput, NSpace, NTag } from "naive-ui";
+import { ref } from "vue";
+import { authApi, getFingerprint, setTicket } from "../../api";
+import { errText, toast } from "../../ui";
+
+/**
+ * 安全：改口令 / 退出登录 / 看服务器身份指纹。
+ * 口令是单向 scrypt 哈希 —— 这里只允许"知道旧口令才能改"，没有找回。
+ */
+const current = ref("");
+const next = ref("");
+const confirm = ref("");
+const busy = ref(false);
+const error = ref("");
+const fingerprint = getFingerprint();
+
+async function change(): Promise<void> {
+  error.value = "";
+  if (!current.value) { error.value = "请输入当前口令"; return; }
+  if (next.value.length < 8) { error.value = "新口令至少 8 位"; return; }
+  if (next.value !== confirm.value) { error.value = "两次输入不一致"; return; }
+  busy.value = true;
+  try {
+    const r = await authApi.changePassword(current.value, next.value);
+    if (r?.ticket) setTicket(r.ticket);
+    current.value = "";
+    next.value = "";
+    confirm.value = "";
+    toast.success("口令已更新，其它设备需要用新口令或重新登录");
+  } catch (e) {
+    error.value = errText(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function logout(): void {
+  window.dispatchEvent(new Event("cgw:logout"));
+}
+</script>
+
+<template>
+  <n-space vertical :size="12">
+    <n-alert type="info" :bordered="false">
+      面板口令以 <b>scrypt 哈希</b> 存在服务器，不会下发、无法找回。忘了就在服务器执行
+      <code>node server/cli.ts reset-key</code>，然后重新初始化。
+    </n-alert>
+
+    <div>
+      <div class="field-label">服务器身份指纹（首次访问即固定在浏览器）</div>
+      <n-tag size="small" :bordered="false" type="info"><span class="mono">{{ fingerprint || "—" }}</span></n-tag>
+      <div class="dim" style="font-size: 11px; margin-top: 4px">
+        每次握手服务端都用这个身份密钥给临时公钥签名；指纹一变浏览器就拒绝连接（防中间人）。
+      </div>
+    </div>
+
+    <div>
+      <div class="field-label">修改口令</div>
+      <n-input v-model:value="current" type="password" show-password-on="click" size="small" placeholder="当前口令" />
+      <div class="row" style="margin-top: 6px">
+        <n-input v-model:value="next" type="password" show-password-on="click" size="small" placeholder="新口令（≥8 位）" />
+        <n-input v-model:value="confirm" type="password" show-password-on="click" size="small" placeholder="再输一次" />
+      </div>
+      <n-alert v-if="error" type="error" :bordered="false" style="margin-top: 6px">{{ error }}</n-alert>
+      <div class="row" style="margin-top: 8px">
+        <n-button size="small" type="primary" :loading="busy" @click="change">保存新口令</n-button>
+        <n-button size="small" quaternary @click="logout">退出登录</n-button>
+        <span class="dim" style="font-size: 11px">改口令会吊销所有登录票据</span>
+      </div>
+    </div>
+  </n-space>
+</template>
