@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NGi, NGrid } from "naive-ui";
-import { RESTART_LABEL } from "@/labels";
+import { restartLabelOf } from "@/labels";
 
 /** 需要重启才生效的配置：只读展示 + 值，改它请直接编辑 config.yaml */
 defineProps<{ restart: Record<string, any>; configPath: string }>();
@@ -11,7 +11,7 @@ defineProps<{ restart: Record<string, any>; configPath: string }>();
     <n-gi v-for="(v, k) in restart" :key="k">
       <div class="row" style="justify-content: space-between; border-bottom: 1px solid #1e222b; padding: 5px 0">
         <span style="font-size: 12px">
-          {{ RESTART_LABEL[k] ?? k }}<span class="dim mono" style="margin-left: 6px">{{ k }}</span>
+          {{ restartLabelOf(k) }}<span class="dim mono" style="margin-left: 6px">{{ k }}</span>
         </span>
         <span class="mono" style="word-break: break-all; text-align: right; max-width: 55%">
           {{ typeof v === "object" ? JSON.stringify(v) : String(v) || "—" }}

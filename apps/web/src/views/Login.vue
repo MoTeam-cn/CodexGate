@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from "@/i18n/index.ts";
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace } from "naive-ui";
 import { onMounted, ref } from "vue";
 import { authApi, forgetPin, getFingerprint, getTicket, setTicket } from "@/api";
@@ -7,6 +8,7 @@ import { errText, toast } from "@/ui";
 /**
  * 登录：优先用持久票据自动进入（服务重启后也不用重输），票据失效才要口令。
  */
+const { t } = useI18n();
 const emit = defineEmits<{ (e: "done"): void }>();
 
 const password = ref("");
@@ -22,7 +24,7 @@ async function tryTicket(): Promise<void> {
     await authApi.loginWithTicket();
     emit("done");
   } catch {
-    hint.value = "登录票据已失效，请输入口令";
+    hint.value = t("auth.loginHint");
   } finally {
     busy.value = false;
   }
@@ -31,7 +33,7 @@ async function tryTicket(): Promise<void> {
 async function submit(): Promise<void> {
   error.value = "";
   if (!password.value) {
-    error.value = "请输入口令";
+    error.value = t("auth.passwordTooShort");
     return;
   }
   busy.value = true;
@@ -49,7 +51,7 @@ async function submit(): Promise<void> {
 
 function trustNewPin(): void {
   forgetPin();
-  toast.info("已清除旧指纹，刷新后重新信任");
+  toast.info(t("auth.trustNewFingerprint"));
   location.reload();
 }
 
@@ -57,25 +59,25 @@ onMounted(() => { void tryTicket(); });
 </script>
 
 <template>
-  <n-card size="small" title="面板登录" :style="{ maxWidth: '440px', margin: '48px auto' }">
+  <n-card size="small" :title="t('auth.loginTitle')" :style="{ maxWidth: '440px', margin: '48px auto' }">
     <n-space vertical :size="12">
       <n-form @submit.prevent="submit">
-        <n-form-item label="面板口令" :show-feedback="false">
-          <n-input v-model:value="password" type="password" show-password-on="click" placeholder="初始化时设置的口令" @keyup.enter="submit" />
+        <n-form-item :label="t('auth.password')" :show-feedback="false">
+          <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="t('auth.password')" @keyup.enter="submit" />
         </n-form-item>
       </n-form>
 
       <n-alert v-if="hint" type="warning" :bordered="false">{{ hint }}</n-alert>
       <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
 
-      <n-button type="primary" block :loading="busy" @click="submit">进入面板</n-button>
+      <n-button type="primary" block :loading="busy" @click="submit">{{ t("auth.login") }}</n-button>
 
       <div class="dim" style="font-size: 11px">
         忘了口令？在服务器执行 <code>node server/cli.ts reset-key</code> 后重新初始化。
       </div>
       <div class="dim" style="font-size: 11px">
         指纹 <code>{{ fingerprint || "—" }}</code>
-        <n-button text size="tiny" style="margin-left: 6px" @click="trustNewPin">信任新指纹</n-button>
+        <n-button text size="tiny" style="margin-left: 6px" @click="trustNewPin">{{ t("auth.trustNewFingerprint") }}</n-button>
       </div>
     </n-space>
   </n-card>

@@ -202,6 +202,101 @@ async function unitTests(): Promise<void> {
     g.localStorage = oldStorage;
   }
 
+  console.log("\n[unit] i18n（词条完整性与回落）");
+  {
+    const g: any = globalThis;
+    const oldStorage = g.localStorage;
+    const store = new Map<string, string>();
+    g.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k)
+    };
+    const i18n = await import("../web/src/i18n/index.ts");
+    const zh = (await import("../web/src/i18n/zh.ts")).zh;
+    const en = (await import("../web/src/i18n/en.ts")).en;
+
+    const zhKeys = Object.keys(zh);
+    const enKeys = Object.keys(en);
+    eq(zhKeys.filter((k) => !enKeys.includes(k)), [], "英文词典没有漏键");
+    eq(enKeys.filter((k) => !zhKeys.includes(k)), [], "英文词典没有多余键（改了中文记得同步）");
+    ok(zhKeys.length > 200, "词条数量 " + zhKeys.length + " 条");
+
+    i18n.setLocale("zh");
+    eq(i18n.t("nav.accounts"), zh["nav.accounts"], "中文取词正确");
+    i18n.setLocale("en");
+    eq(i18n.t("nav.accounts"), en["nav.accounts"], "英文取词正确（切语言即时生效）");
+
+    /* 占位替换 */
+    eq(i18n.t("update.available", { v: "0.5.0" }), String(en["update.available"]).replace("{v}", "0.5.0"), "占位符 {v} 被替换");
+    /* 缺词：en 没有 → 回落中文；都没有 → 原样返回键名 */
+    ok(i18n.t("no.such.key") === "no.such.key", "缺词时返回键名（开发期一眼能看出漏了）");
+    eq(i18n.coverage("en").pct, 100, "英文覆盖率 100%");
+    eq(i18n.coverage("zh").pct, 100, "中文覆盖率 100%");
+
+    /* labels.ts 跟着语言走 */
+    const labels = await import("../web/src/labels.ts");
+    i18n.setLocale("en");
+    eq(labels.statusOf("active").text, en["status.active"], "状态标签跟随语言");
+    eq(labels.planText("free"), en["plan.free"], "套餐标签跟随语言");
+    eq(labels.authModeOf("oauth"), en["auth_mode.oauth"], "登录方式跟随语言");
+    eq(labels.tokenStateOf("expired").text, en["account.token.expired"], "令牌状态跟随语言");
+    ok(labels.durationText(7200).includes("h"), "时长按英文风格输出：" + labels.durationText(7200));
+    i18n.setLocale("zh");
+    ok(labels.durationText(7200).includes("小时"), "切回中文后时长是中文：" + labels.durationText(7200));
+    eq(labels.planText("self_serve_business_usage_based"), zh["plan.selfServeBusiness"], "带下划线的套餐键能映射到词条");
+
+    i18n.setLocale("zh");
+    g.localStorage = oldStorage;
+  }
+
+  console.log("\n[unit] 令牌自动刷新（tokenInfo / needsRefresh）");
+  {
+    const { tokenInfo } = await import("../server/pool/credentials.ts");
+    const { jwtExp } = await import("../server/utils.ts");
+
+    /* 造一个带 exp 的假 JWT（只需要 payload 段可解析） */
+    const fakeJwt = (expSec: number) => {
+      const b64 = (o: any) => Buffer.from(JSON.stringify(o)).toString("base64url");
+      return b64({ alg: "RS256", typ: "JWT" }) + "." + b64({ exp: expSec, sub: "x" }) + ".sig";
+    };
+    const now = Math.floor(Date.now() / 1000);
+
+    const base = {
+      id: 1, name: "a", email: null, planType: null, accountId: null, authMode: "oauth" as const,
+      accessToken: fakeJwt(now + 3600), refreshToken: "rt", idToken: null, apiKey: null,
+      status: "active" as const, weight: 1, disabledReason: null, cooldownUntil: 0, exhaustedUntil: 0,
+      primaryUsed: null, primaryWindowMin: null, primaryResetAt: null,
+      secondaryUsed: null, secondaryWindowMin: null, secondaryResetAt: null,
+      creditsBalance: null, creditsUnlimited: null, usageCheckedAt: null, usageRaw: null,
+      usageNorm: null, usageError: null, fingerprintSeed: null,
+      createdAt: 0, updatedAt: 0, lastRefresh: now - 120, lastError: null, lastErrorAt: null, inflight: 0
+    };
+
+    eq(jwtExp(fakeJwt(now + 100)) , now + 100, "jwtExp 能读出 exp");
+
+    const ok1 = tokenInfo(base as any, 300, now);
+    eq(ok1.state, "ok", "剩余 1 小时 → ok");
+    eq(ok1.expiresAt, now + 3600, "带出过期时间戳");
+    ok(ok1.refreshable && ok1.secondsLeft !== null && ok1.secondsLeft > 3000, "refreshable 且剩余秒数正确");
+
+    eq(tokenInfo({ ...base, accessToken: fakeJwt(now + 100) } as any, 300, now).state, "expiring", "剩余 100 秒 < lead 300 → expiring");
+    eq(tokenInfo({ ...base, accessToken: fakeJwt(now - 10) } as any, 300, now).state, "expired", "已过期 → expired");
+    eq(tokenInfo({ ...base, refreshToken: null } as any, 300, now).refreshable, false, "没有 refresh_token → 不可刷新");
+    eq(tokenInfo({ ...base, authMode: "api_key", apiKey: "sk-x", accessToken: null } as any, 300, now).state, "static", "API Key 账号 → static（不参与刷新）");
+    eq(tokenInfo({ ...base, accessToken: "not-a-jwt" } as any, 300, now).state, "ok", "解析不出 exp 但能刷新 → 不报警");
+
+    /* needsRefresh：只有快过期/过期才刷 */
+    const { CredentialManager } = await import("../server/pool/credentials.ts");
+    const { loadConfig } = await import("../server/config.ts");
+    const mgr = new CredentialManager({} as any, loadConfig({ TOKEN_REFRESH_LEAD_SEC: "300" }), { info() {}, warn() {}, error() {} } as any);
+    ok(!mgr.needsRefresh({ ...base, accessToken: fakeJwt(now + 3600) } as any), "剩余充足时不刷");
+    ok(mgr.needsRefresh({ ...base, accessToken: fakeJwt(now + 60) } as any), "剩余 < lead 时刷");
+    ok(mgr.needsRefresh({ ...base, accessToken: fakeJwt(now - 5) } as any), "已过期时刷");
+    ok(!mgr.needsRefresh({ ...base, authMode: "api_key" } as any), "API Key 账号永不刷");
+    ok(!mgr.needsRefresh({ ...base, refreshToken: null } as any), "没有 refresh_token 不刷");
+  }
+
   console.log("\n[unit] 落盘加密（vault）");
   {
     const dir = mkTmp("vault-");
@@ -328,7 +423,8 @@ async function unitTests(): Promise<void> {
     eq(L.resetText(now - 10, now), "已到期", "过期显示已到期");
     ok(/^\d{2}-\d{2} \d{2}:\d{2}$/.test(L.fmtShort(now)), "本地时间格式 MM-DD HH:mm（浏览器时区）");
     const line = L.resetLine(now + 3600);
-    ok(line.includes("重置") && line.includes(L.tzName()), "重置行里带时区名，避免 UTC/本地歧义");
+    ok(line.includes(L.tzName()), "重置行里带时区名，避免 UTC/本地歧义");
+    ok(line.includes(L.resetText(now + 3600)), "重置行里带倒计时说法：" + line);
     ok(typeof L.tzName() === "string" && L.tzName().length > 2, "能取到当前时区名");
   }
 
@@ -345,7 +441,7 @@ async function unitTests(): Promise<void> {
     eq(opsNarrow.width, 210, "窄容器：操作列 210px（收进 ⋯）");
     const wideCols = accountColumns({ ...h2, wide: () => true } as any);
     const opsWide = wideCols.find((c: any) => c.key === "ops") as any;
-    eq(opsWide.width, 300, "宽容器：操作列 300px（全部平铺）");
+    eq(opsWide.width, 360, "宽容器：操作列 360px（含「刷新令牌」，全部平铺）");
     ok(typeof opsWide.render === "function" && opsWide.render !== opsNarrow.render, "两种宽度渲染不同");
   }
 
@@ -794,6 +890,32 @@ async function smokeTests(): Promise<void> {
       ok(/^\d+\.\d+\.\d+/.test(String(st2.data.version)), "sys.status 返回后端版本（前端据此比对 GitHub）");
       const st3 = await c.call({ action: "settings" });
       eq(st3.data.version, st2.data.version, "settings 里的版本一致");
+
+      /* 令牌健康：插一个 oauth 账号（access_token 已过期、有 refresh_token），列表应带出 token 状态 */
+      const fakeJwt = (expSec: number) => {
+        const b64 = (o: any) => Buffer.from(JSON.stringify(o)).toString("base64url");
+        return b64({ alg: "RS256", typ: "JWT" }) + "." + b64({ exp: expSec, sub: "fake" }) + ".sig";
+      };
+      const past = Math.floor(Date.now() / 1000) - 60;
+      app.ctx.db.raw.prepare(
+        "INSERT INTO accounts (name, email, auth_mode, access_token, refresh_token, status, weight, created_at, updated_at, last_refresh) VALUES (?,?,?,?,?, 'active', 1, ?, ?, ?)"
+      ).run("令牌测试", "tok@example.com", "oauth", fakeJwt(past), "rt-x", past, past, past);
+
+      const accList = await c.call({ action: "accounts" });
+      const probeRow = (accList.data.accounts ?? []).find((a: any) => a.name === "令牌测试");
+      ok(!!probeRow, "账号列表能拿到刚插入的账号");
+      eq(probeRow.token?.state, "expired", "令牌列带出过期状态（access_token 已过期）");
+      eq(probeRow.token?.refreshable, true, "有 refresh_token → 标记为可刷新");
+      ok(typeof probeRow.token?.expiresAt === "number", "带出过期时间戳（面板据此显示剩余时间）");
+
+      /* 手动刷新接口：API Key 账号不可刷新，要给人话错误而不是 500 */
+      const apiKeyAcc = await c.call({ action: "account.create", body: { name: "key-only", apiKey: "sk-test-not-real" } });
+      const keyId = apiKeyAcc.data.id;
+      const badRefresh = await c.call({ action: "account.refresh", body: { id: keyId } });
+      eq(badRefresh.status, 400, "API Key 账号点「刷新令牌」返回 400");
+      ok(/refresh_failed/.test(String(badRefresh.data?.error?.code)), "错误码是 refresh_failed（不是 500）");
+      const noId = await c.call({ action: "account.refresh", body: {} });
+      eq(noId.status, 400, "缺少 id 返回 400");
 
       /* 面板动作 update.check：走服务端出口（这里指向 mock），返回最新版本 */
       const u1 = await c.call({ action: "update.check", body: {} });

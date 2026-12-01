@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { NButton, NMenu, NSpin, NTag, NTooltip } from "naive-ui";
+import { NButton, NDropdown, NMenu, NSpin, NTag, NTooltip } from "naive-ui";
 import UpdateBadge from "./UpdateBadge.vue";
 import { useNetActivity } from "@/composables/useNetActivity";
+import { useI18n } from "@/i18n/index.ts";
 
 /** 顶部栏：sticky 置顶，滚动不会带着跑；右上角带全局加载状态 */
 const props = defineProps<{
@@ -20,6 +21,9 @@ const emit = defineEmits<{
 }>();
 
 const { pending, active, label } = useNetActivity();
+const { t, locale, setLocale, locales } = useI18n();
+/* 语言下拉在最右：手机端也不占地方 */
+const langOptions = locales.map((l) => ({ label: l.label, key: l.value }));
 </script>
 
 <template>
@@ -47,8 +51,17 @@ const { pending, active, label } = useNetActivity();
         {{ label }}
       </n-tooltip>
 
-      <n-tag v-if="authed" size="small" type="success" :bordered="false">已登录</n-tag>
-      <n-button v-if="authed" size="tiny" quaternary @click="emit('logout')">退出</n-button>
+      <n-tooltip placement="bottom">
+        <template #trigger>
+          <n-dropdown trigger="click" :options="langOptions" @select="(k: any) => setLocale(k)">
+            <n-button size="tiny" quaternary>{{ locale === "zh" ? "中文" : "EN" }}</n-button>
+          </n-dropdown>
+        </template>
+        {{ t("nav.language") }}
+      </n-tooltip>
+
+      <n-tag v-if="authed" size="small" type="success" :bordered="false">{{ t("auth.loggedIn") }}</n-tag>
+      <n-button v-if="authed" size="tiny" quaternary @click="emit('logout')">{{ t("nav.logout") }}</n-button>
     </div>
 
     <div v-if="!isMobile && authed" class="app-header-nav">

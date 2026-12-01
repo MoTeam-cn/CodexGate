@@ -1,9 +1,41 @@
-import { getAccount, updateAccountTokens, recordError } from "../store/accounts.ts";
+import { getAccount, updateAccountTokens, recordError, setAccountStatus } from "../store/accounts.ts";
 import { refreshAccessToken, parseIdToken } from "../oauth.ts";
 import { jwtExp, nowSec } from "../utils.ts";
 import type { Account, Config } from "../types.ts";
 import type { Db } from "../store/db.ts";
 import type { Logger } from "../logger.ts";
+
+/**
+ * 令牌健康快照（面板显示用）。
+ *   ok        还能用一阵
+ *   expiring  快过期了（服务端会在 lead 秒内自动刷）
+ *   expired   access_token 已过期
+ *   static    没有刷新能力（API Key 账号、或没有 refresh_token）
+ */
+export type TokenState = "ok" | "expiring" | "expired" | "static";
+
+export interface TokenInfo {
+  state: TokenState;
+  /** access_token 过期时间（秒），拿不到 exp 就是 null */
+  expiresAt: number | null;
+  /** 距离过期还有多少秒（负数=已过期） */
+  secondsLeft: number | null;
+  refreshable: boolean;
+  /** 上次刷新时间（秒） */
+  lastRefresh: number;
+}
+
+export function tokenInfo(a: Account, leadSec = 300, now = nowSec()): TokenInfo {
+  const refreshable = a.authMode === "oauth" && !!a.refreshToken;
+  if (a.authMode === "api_key" || !a.accessToken) {
+    return { state: "static", expiresAt: null, secondsLeft: null, refreshable, lastRefresh: a.lastRefresh };
+  }
+  const exp = jwtExp(a.accessToken);
+  if (!exp) return { state: refreshable ? "ok" : "static", expiresAt: null, secondsLeft: null, refreshable, lastRefresh: a.lastRefresh };
+  const left = exp - now;
+  const state: TokenState = left <= 0 ? "expired" : left <= leadSec ? "expiring" : "ok";
+  return { state, expiresAt: exp, secondsLeft: left, refreshable, lastRefresh: a.lastRefresh };
+}
 
 export function accountBearer(a: Account): string {
   if (a.authMode === "api_key") return a.apiKey ?? "";
@@ -58,22 +90,46 @@ export class CredentialManager {
       this.log.info("账号 " + a.id + " 令牌已刷新");
       return getAccount(this.db, a.id) ?? a;
     } catch (e: any) {
-      recordError(this.db, a.id, "refresh: " + e.message);
-      this.log.warn("账号 " + a.id + " 刷新失败: " + e.message);
+      this.onRefreshFailure(a, e);
       throw e;
     }
+  }
+
+  /**
+   * 刷新失败的处理分两种：
+   *   - refresh_token 已经死了（invalid_grant / revoked）：标成 error，别再拿它打接口，
+   *     面板上提示"需要重新登录"，重新登录同一账号会自动覆盖回来
+   *   - 网络抖动这类临时错误：只记错误，等下一次巡检再试
+   */
+  private onRefreshFailure(a: Account, e: any): void {
+    const msg = String(e?.message ?? e);
+    recordError(this.db, a.id, "refresh: " + msg);
+    const dead = /invalid_grant|invalid_token|revoked|expired_token|refresh_token_reused/i.test(msg);
+    if (dead) {
+      setAccountStatus(this.db, a.id, "error", "refresh_token 已失效，需要重新登录该账号");
+      this.log.error("账号 " + a.id + " 的 refresh_token 已失效，已标记为异常（重新登录可恢复）");
+      return;
+    }
+    this.log.warn("账号 " + a.id + " 刷新失败（稍后自动重试）: " + msg);
   }
 
   /** 401 之后强制刷新一次（跳过 lead 判断） */
   async forceRefresh(accountId: number): Promise<Account> {
     const a = getAccount(this.db, accountId);
     if (!a || a.authMode === "api_key" || !a.refreshToken) throw new Error("account cannot refresh");
-    const set = await refreshAccessToken(this.cfg, a.refreshToken, "unauthorized_recovery");
-    updateAccountTokens(this.db, a.id, {
-      accessToken: set.accessToken,
-      refreshToken: set.refreshToken ?? undefined,
-      idToken: set.idToken ?? undefined
-    });
-    return getAccount(this.db, a.id) ?? a;
+    try {
+      const set = await refreshAccessToken(this.cfg, a.refreshToken, "unauthorized_recovery");
+      updateAccountTokens(this.db, a.id, {
+        accessToken: set.accessToken,
+        refreshToken: set.refreshToken ?? undefined,
+        idToken: set.idToken ?? undefined
+      });
+      /* 之前因为 refresh 失败被标 error 的，刷成功就恢复 */
+      if (a.status === "error") setAccountStatus(this.db, a.id, "active", null);
+      return getAccount(this.db, a.id) ?? a;
+    } catch (e: any) {
+      this.onRefreshFailure(a, e);
+      throw e;
+    }
   }
 }

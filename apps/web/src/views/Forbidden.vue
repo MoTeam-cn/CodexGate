@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from "@/i18n/index.ts";
 import { NButton, NResult } from "naive-ui";
 
 /**
@@ -6,13 +7,15 @@ import { NButton, NResult } from "naive-ui";
  * 不做静默重试，直接把选择权给用户。
  */
 defineProps<{ message?: string }>();
+const { t } = useI18n();
+
 const emit = defineEmits<{ (e: "login"): void }>();
 </script>
 
 <template>
-  <n-result status="403" title="没有访问权限" :description="message || '当前会话没有权限做这个操作（口令可能已被修改，或票据已吊销）。'">
+  <n-result status="403" :title="t('err.forbiddenTitle')" :description="message || t('err.forbiddenDesc')">
     <template #footer>
-      <n-button type="primary" @click="emit('login')">重新登录</n-button>
+      <n-button type="primary" @click="emit('login')">{{ t("err.relogin") }}</n-button>
     </template>
   </n-result>
 </template>

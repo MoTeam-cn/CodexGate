@@ -10,10 +10,12 @@ import { accountColumns } from "@/columns/accounts";
 import { useAccounts } from "@/composables/useAccounts";
 import { useElementWidth } from "@/composables/useElementWidth";
 import { useIsMobile } from "@/useMedia";
+import { useI18n } from "@/i18n/index.ts";
 
 /* 逻辑全在 composable / columns / 子组件里，这里只做拼装 */
 const isMobile = useIsMobile();
-const { rows, probes, loading, busy, activeCount, load, refreshUsage, revive, remove } = useAccounts();
+const { t } = useI18n();
+const { rows, probes, loading, busy, activeCount, load, refreshUsage, refreshToken, revive, remove } = useAccounts();
 
 const addOpen = ref(false);
 const detailId = ref<number | null>(null);
@@ -33,6 +35,7 @@ const columns = computed(() => accountColumns({
   onDetail: (row) => (detailId.value = row.id),
   onProbe: (row) => probeModal.value?.openForAccount(row, probes.value[row.id]),
   onUsage: (row) => void refreshUsage(row.id),
+  onRefreshToken: (row) => void refreshToken(row),
   onRevive: (row) => void revive(row),
   onRemove: (row) => void remove(row)
 }));
@@ -44,18 +47,18 @@ function openProbe(row: AccountRow): void {
 
 <template>
   <div class="page">
-    <n-card size="small" title="号池">
+    <n-card size="small" :title="t('account.pool')">
       <template #header-extra>
         <n-space :size="8">
-          <n-tag size="small" :bordered="false" type="success">{{ activeCount }} / {{ rows.length }} 可用</n-tag>
-          <n-button size="tiny" :loading="busy.is('usage.all')" @click="refreshUsage()">刷新全部额度</n-button>
-          <n-button size="tiny" quaternary @click="load()">刷新列表</n-button>
-          <n-button size="tiny" type="primary" @click="addOpen = true">添加账号</n-button>
+          <n-tag size="small" :bordered="false" type="success">{{ t("account.available", { a: activeCount, b: rows.length }) }}</n-tag>
+          <n-button size="tiny" :loading="busy.is('usage.all')" @click="refreshUsage()">{{ t("account.refreshAllUsage") }}</n-button>
+          <n-button size="tiny" quaternary @click="load()">{{ t("account.refreshList") }}</n-button>
+          <n-button size="tiny" type="primary" @click="addOpen = true">{{ t("account.add") }}</n-button>
         </n-space>
       </template>
 
       <n-spin v-if="loading" style="display: block; margin: 30px auto" />
-      <n-empty v-else-if="!rows.length" description="还没有账号，点右上角「添加账号」" style="padding: 30px 0" />
+      <n-empty v-else-if="!rows.length" :description="t('account.empty')" style="padding: 30px 0" />
 
       <div v-else-if="!isMobile" ref="tableWrap">
       <n-data-table
@@ -78,6 +81,7 @@ function openProbe(row: AccountRow): void {
         @detail="detailId = $event.id"
         @probe="openProbe"
         @usage="refreshUsage($event.id)"
+        @refresh-token="refreshToken($event)"
         @revive="revive($event)"
         @remove="remove($event)"
       />

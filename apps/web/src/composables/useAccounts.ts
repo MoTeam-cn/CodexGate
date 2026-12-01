@@ -2,6 +2,7 @@ import { computed, onMounted, ref } from "vue";
 import { call, type AccountRow, type ProbeRow } from "@/api.ts";
 import { useBusy } from "@/busy.ts";
 import { ask, errText, toast } from "@/ui.ts";
+import { t } from "@/i18n/index.ts";
 
 /**
  * 号池数据与行内操作：列表、探活结果、刷新额度、恢复/删除。
@@ -45,7 +46,7 @@ export function useAccounts() {
     await busy.run(key, async () => {
       try {
         const r = await call<{ refreshed: number }>("account.usage", id ? { id } : {});
-        toast.success("已刷新 " + (r.refreshed ?? 0) + " 个账号的额度");
+        toast.success(t("account.usageRefreshed", { n: r.refreshed ?? 0 }));
         await load(true);
       } catch (e) {
         toast.error(errText(e));
@@ -54,19 +55,35 @@ export function useAccounts() {
   }
 
   async function revive(row: AccountRow): Promise<void> {
-    await action("revive:" + row.id, { id: row.id, action: "revive" }, "已恢复 #" + row.id);
+    await action("revive:" + row.id, { id: row.id, action: "revive" }, t("account.revived"));
+  }
+
+  /**
+   * 手动刷新令牌。
+   * 平时由服务端巡检自动做，这个按钮是"我现在就想要新令牌"（比如刚在别处撤销了会话）。
+   */
+  async function refreshToken(row: AccountRow): Promise<void> {
+    await busy.run("token:" + row.id, async () => {
+      try {
+        await call("account.refresh", { id: row.id });
+        toast.success(t("account.token.refreshed"));
+        await load(true);
+      } catch (e) {
+        toast.error(errText(e));
+      }
+    });
   }
 
   async function remove(row: AccountRow): Promise<void> {
     const ok = await ask({
-      title: "删除账号 #" + row.id,
-      body: "会尽力吊销该账号的登录令牌，同时清掉它的模型快照。确定删除？",
-      ok: "删除"
+      title: t("account.removeTitle", { id: row.id }),
+      body: t("account.removeBody"),
+      ok: t("common.delete")
     });
-    if (ok) await action("delete:" + row.id, { id: row.id, action: "delete" }, "已删除 #" + row.id);
+    if (ok) await action("delete:" + row.id, { id: row.id, action: "delete" }, t("account.removed"));
   }
 
   onMounted(() => void load());
 
-  return { rows, probes, loading, busy, activeCount, load, busyKeys: busy, action, refreshUsage, revive, remove };
+  return { rows, probes, loading, busy, activeCount, load, busyKeys: busy, action, refreshUsage, refreshToken, revive, remove };
 }

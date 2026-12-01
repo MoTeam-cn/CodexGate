@@ -18,7 +18,8 @@ export const HOT_KEYS = [
   "modelAuditMode", "modelAuditAlertPct",
   "bodyNormalize", "egressBlockLoc", "ipCheckMode",
   "probeEnabled", "probeIntervalSec",
-  "sessionStickyTtlSec", "upstreamTimeoutMs"
+  "sessionStickyTtlSec", "upstreamTimeoutMs",
+  "tokenAutoRefresh", "tokenRefreshIntervalSec", "tokenRefreshLeadSec"
 ] as const;
 
 export const RESTART_KEYS = [
@@ -28,7 +29,7 @@ export const RESTART_KEYS = [
   "maxSockets", "sseIdleTimeoutMs", "imageTimeoutMs", "maxBodyBytes",
   "fingerprintOriginator", "fingerprintUaVersion", "fingerprintOs", "fingerprintArch", "fingerprintTerm", "guardRequire",
   "engineSignals", "ipCheckUrl",
-  "tokenAutoRefresh", "tokenRefreshIntervalSec", "tokenRefreshLeadSec", "usagePollSec"
+  "usagePollSec"
 ] as const;
 
 export type HotKey = typeof HOT_KEYS[number];
@@ -52,6 +53,8 @@ const KEY_TO_ENV: Record<string, string> = {
   imageModel: "IMAGE_MODEL", imageModels: "IMAGE_MODELS",
   updateRepo: "UPDATE_REPO", updateApiBase: "UPDATE_API_BASE",
   updateUseProxy: "UPDATE_USE_PROXY", updateCacheSec: "UPDATE_CACHE_SEC",
+  tokenAutoRefresh: "TOKEN_AUTO_REFRESH", tokenRefreshIntervalSec: "TOKEN_REFRESH_INTERVAL_SEC",
+  tokenRefreshLeadSec: "TOKEN_REFRESH_LEAD_SEC",
   modelAuditMode: "MODEL_AUDIT_MODE", modelAuditAlertPct: "MODEL_AUDIT_ALERT_PCT",
   engineSignals: "ENGINE_FINGERPRINT_SIGNALS", probeEnabled: "PROBE_ENABLED", probeIntervalSec: "PROBE_INTERVAL_SEC",
   tokenAutoRefresh: "TOKEN_AUTO_REFRESH", tokenRefreshIntervalSec: "TOKEN_REFRESH_INTERVAL_SEC",
@@ -152,6 +155,9 @@ hot:
   updateApiBase: "${cfg.updateApiBase}"
   updateUseProxy: ${cfg.updateUseProxy}
   updateCacheSec: ${cfg.updateCacheSec}
+  tokenAutoRefresh: ${cfg.tokenAutoRefresh}
+  tokenRefreshIntervalSec: ${cfg.tokenRefreshIntervalSec}
+  tokenRefreshLeadSec: ${cfg.tokenRefreshLeadSec}
   modelAuditMode: "${cfg.modelAuditMode}"        # log | block | off
   modelAuditAlertPct: ${cfg.modelAuditAlertPct}
   egressBlockLoc: [${cfg.egressBlockLoc.map((x) => '"' + x + '"').join(", ")}]

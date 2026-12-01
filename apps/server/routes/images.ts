@@ -79,6 +79,25 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
       upstream = await callUpstream(cfg, imageUrlForBase(cfg.upstreamBase, kind), {
         method: "POST", headers, body: Buffer.from(JSON.stringify(body)), timeoutMs: cfg.imageTimeoutMs
       });
+      /* 401 说明令牌刚失效：刷新后重发一次（生图是一次性请求，重发不改变语义） */
+      if (upstream.status === 401) {
+        try { await readDecoded(upstream.stream, upstream.headers, 64 * 1024); } catch { /* ignore */ }
+        try {
+          const fresh = await ctx.credentials.forceRefresh(account.id);
+          const rebuilt = buildOutboundHeaders({
+            cfg, db, key, account: fresh, clientPairs,
+            sessionKey: "", body, passthrough: !!(key && key.passthroughKey)
+          });
+          const h2 = pairsToObject(rebuilt.pairs);
+          h2["content-type"] = "application/json";
+          h2["accept"] = "application/json";
+          upstream = await callUpstream(cfg, imageUrlForBase(cfg.upstreamBase, kind), {
+            method: "POST", headers: h2, body: Buffer.from(JSON.stringify(body)), timeoutMs: cfg.imageTimeoutMs
+          });
+        } catch (e: any) {
+          ctx.log.warn("生图 401 后刷新令牌重试失败 account=" + account.id + " " + e.message);
+        }
+      }
     } catch (e: any) {
       log.warn("生图上游不可达: " + e.message);
       exclude.add(account.id);

@@ -7,14 +7,17 @@ import ModelSection from "@/components/settings/ModelSection.vue";
 import NetworkSection from "@/components/settings/NetworkSection.vue";
 import RestartSection from "@/components/settings/RestartSection.vue";
 import SecuritySection from "@/components/settings/SecuritySection.vue";
+import TokenSection from "@/components/settings/TokenSection.vue";
 import { useSettings } from "@/composables/useSettings";
 import { copyText } from "@/ui";
+import { useI18n } from "@/i18n/index.ts";
 
 /* 设置页只做拼装：常用项在「常用」，技术项折叠进「高级」 */
 const {
   data, hot, saving, busy, testResult, imageTest, dirtyCount, egressBad,
   touch, reset, save, testProxy, runEgress, testImage
 } = useSettings();
+const { t } = useI18n();
 </script>
 
 <template>
@@ -24,19 +27,19 @@ const {
     <template v-else>
       <Transition name="slide-up" appear>
         <n-alert v-if="egressBad" type="error" :bordered="false">
-          出口不可用：<code>/v1</code> 请求会被 503 拒绝。先在下面「网络与出口」里测试并修好代理。
+          {{ t("settings.egressBad") }}
         </n-alert>
       </Transition>
 
-      <n-card size="small" title="配置来源">
+      <n-card size="small" :title="t('settings.source')">
         <template #header-extra>
           <n-tag size="small" :bordered="false" :type="dirtyCount ? 'warning' : 'success'">
-            {{ dirtyCount ? dirtyCount + " 项未保存" : "已同步" }}
+            {{ dirtyCount ? t("settings.unsaved", { n: dirtyCount }) : t("settings.synced") }}
           </n-tag>
         </template>
         <div class="mono dim" style="word-break: break-all">{{ data.configPath }}</div>
         <div class="row" style="margin-top: 8px">
-          <n-button size="tiny" @click="copyText(data.configPath)">复制路径</n-button>
+          <n-button size="tiny" @click="copyText(data.configPath)">{{ t("common.copy") }}</n-button>
           <n-tag v-if="data.overridden.length" size="small" :bordered="false" type="warning">
             面板覆盖 {{ data.overridden.length }} 项（{{ data.overridden.join(", ") }}）
           </n-tag>
@@ -44,8 +47,8 @@ const {
         </div>
       </n-card>
 
-      <n-collapse :default-expanded-names="['net', 'model']" arrow-placement="right">
-        <n-collapse-item title="网络与出口" name="net">
+      <n-collapse :default-expanded-names="['net', 'token', 'model']" arrow-placement="right">
+        <n-collapse-item :title="t('settings.network')" name="net">
           <template #header-extra><n-tag size="tiny" :bordered="false">常用</n-tag></template>
           <NetworkSection
             :hot="hot"
@@ -57,7 +60,12 @@ const {
           />
         </n-collapse-item>
 
-        <n-collapse-item title="模型与生图" name="model">
+        <n-collapse-item :title="t('settings.token')" name="token">
+          <template #header-extra><n-tag size="tiny" :bordered="false">hot</n-tag></template>
+          <TokenSection :hot="hot" :on-touch="touch" />
+        </n-collapse-item>
+
+        <n-collapse-item :title="t('settings.model')" name="model">
           <template #header-extra><n-tag size="tiny" :bordered="false">常用</n-tag></template>
           <n-space vertical :size="10">
             <ModelSection
@@ -74,27 +82,27 @@ const {
           </n-space>
         </n-collapse-item>
 
-        <n-collapse-item title="安全（口令 / 指纹）" name="security">
+        <n-collapse-item :title="t('settings.security')" name="security">
           <template #header-extra><n-tag size="tiny" :bordered="false">安全</n-tag></template>
           <SecuritySection />
         </n-collapse-item>
 
-        <n-collapse-item title="高级（谨慎修改）" name="advanced">
+        <n-collapse-item :title="t('settings.advanced')" name="advanced">
           <template #header-extra><n-tag size="tiny" :bordered="false" type="warning">技术项</n-tag></template>
           <AdvancedSection :hot="hot" :on-touch="touch" />
         </n-collapse-item>
 
-        <n-collapse-item title="更新源（镜像 / 代理）" name="update">
+        <n-collapse-item :title="t('settings.update')" name="update">
           <template #header-extra><n-tag size="tiny" :bordered="false">更新</n-tag></template>
           <UpdateSourceSection :hot="hot" :on-touch="touch" />
         </n-collapse-item>
 
-        <n-collapse-item title="关于（版本 / 更新）" name="about">
+        <n-collapse-item :title="t('settings.about')" name="about">
           <template #header-extra><n-tag size="tiny" :bordered="false">版本</n-tag></template>
           <AboutSection :version="String(data.version ?? '0.0.0')" />
         </n-collapse-item>
 
-        <n-collapse-item title="需重启生效（只读）" name="restart">
+        <n-collapse-item :title="t('settings.restart')" name="restart">
           <template #header-extra><n-tag size="tiny" :bordered="false">只读</n-tag></template>
           <RestartSection :restart="data.restart" :config-path="data.configPath" />
         </n-collapse-item>
@@ -102,9 +110,9 @@ const {
 
       <Transition name="slide-up">
         <div v-if="dirtyCount" class="row sticky-bar">
-          <n-tag size="small" type="warning" :bordered="false">{{ dirtyCount }} 项待保存</n-tag>
-          <n-button type="primary" size="small" :loading="saving" @click="save()">保存并热生效</n-button>
-          <n-button size="small" quaternary @click="reset()">还原</n-button>
+          <n-tag size="small" type="warning" :bordered="false">{{ t("settings.unsaved", { n: dirtyCount }) }}</n-tag>
+          <n-button type="primary" size="small" :loading="saving" @click="save()">{{ t("common.save") }}</n-button>
+          <n-button size="small" quaternary @click="reset()">{{ t("settings.revert") }}</n-button>
           <span class="dim" style="font-size: 12px">改代理会二次确认</span>
         </div>
       </Transition>

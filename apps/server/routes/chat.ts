@@ -68,6 +68,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   const headers = pairsToObject(built.pairs);
 
   let upstream;
+  let bearerAccount = account;
   try {
     upstream = await callUpstream(cfg, responsesUrlForBase(cfg.upstreamBase), {
       method: "POST", headers, body: Buffer.from(JSON.stringify(rsBody)), timeoutMs: cfg.upstreamTimeoutMs
@@ -75,6 +76,29 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   } catch (e: any) {
     sendError(res, { status: 502, code: "upstream_unreachable", type: "server_error", requestId: reqId, message: e.message });
     return;
+  }
+
+  /*
+   * 401：access_token 可能在我们发出请求后被顶掉（另一处刷新/服务端撤销）。
+   * 强制刷新一次再重发同一份 body —— 客户端不该看见这种"自己人"的失败。
+   */
+  if (upstream.status === 401) {
+    try {
+      await readDecoded(upstream.stream, upstream.headers, 64 * 1024);
+    } catch { /* ignore */ }
+    try {
+      bearerAccount = await ctx.credentials.forceRefresh(account.id);
+      const rebuilt = buildOutboundHeaders({
+        cfg, db, key, account: bearerAccount, clientPairs, sessionKey: sessionKey.key, body: rsBody,
+        passthrough: !!(key && key.passthroughKey)
+      });
+      upstream = await callUpstream(cfg, responsesUrlForBase(cfg.upstreamBase), {
+        method: "POST", headers: pairsToObject(rebuilt.pairs), body: Buffer.from(JSON.stringify(rsBody)),
+        timeoutMs: cfg.upstreamTimeoutMs
+      });
+    } catch (e: any) {
+      ctx.log.warn("chat 401 后刷新令牌重试失败 account=" + account.id + " " + e.message);
+    }
   }
 
   if (upstream.status !== 200) {

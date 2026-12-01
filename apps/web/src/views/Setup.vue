@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from "@/i18n/index.ts";
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NTag } from "naive-ui";
 import { computed, ref } from "vue";
 import { authApi, getFingerprint, setTicket } from "@/api";
@@ -8,6 +9,7 @@ import { errText, toast } from "@/ui";
  * 第一次访问：初始化系统。
  * 口令只以 scrypt 哈希存库，忘了只能走命令行重置 —— 这里要把话说清楚。
  */
+const { t } = useI18n();
 const emit = defineEmits<{ (e: "done"): void }>();
 
 const password = ref("");
@@ -27,11 +29,11 @@ const strength = computed(() => {
 async function submit(): Promise<void> {
   error.value = "";
   if (password.value.length < 8) {
-    error.value = "口令至少 8 位";
+    error.value = t("auth.passwordTooShort");
     return;
   }
   if (password.value !== confirm.value) {
-    error.value = "两次输入不一致";
+    error.value = t("auth.passwordMismatch");
     return;
   }
   busy.value = true;
@@ -49,7 +51,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <n-card size="small" title="初始化 CodexGate" :style="{ maxWidth: '460px', margin: '48px auto' }">
+  <n-card size="small" :title="t('auth.setupTitle')" :style="{ maxWidth: '460px', margin: '48px auto' }">
     <n-space vertical :size="12">
       <n-alert type="info" :bordered="false">
         第一次使用，先给自己设一个<b>面板口令</b>。口令只以 scrypt 哈希保存在服务器，
@@ -57,21 +59,21 @@ async function submit(): Promise<void> {
       </n-alert>
 
       <n-form @submit.prevent="submit">
-        <n-form-item label="面板口令" :show-feedback="false">
+        <n-form-item :label="t('auth.password')" :show-feedback="false">
           <n-input v-model:value="password" type="password" show-password-on="click" placeholder="至少 8 位，建议 16 位以上" @keyup.enter="submit" />
         </n-form-item>
         <div class="row" style="margin: 6px 0 10px">
           <n-tag size="tiny" :bordered="false" :type="strength.type">{{ strength.text }}</n-tag>
           <span class="dim" style="font-size: 11px">口令不会离开浏览器明文：走 ECDH+AES-GCM 加密通道</span>
         </div>
-        <n-form-item label="再输一次" :show-feedback="false">
+        <n-form-item :label="t('auth.passwordAgain')" :show-feedback="false">
           <n-input v-model:value="confirm" type="password" show-password-on="click" @keyup.enter="submit" />
         </n-form-item>
       </n-form>
 
       <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
 
-      <n-button type="primary" block :loading="busy" @click="submit">创建并进入面板</n-button>
+      <n-button type="primary" block :loading="busy" @click="submit">{{ t("auth.setup") }}</n-button>
 
       <div class="dim" style="font-size: 11px">
         服务器身份指纹 <code>{{ fingerprint || "—" }}</code>（首次信任后会钉住，指纹变化会拒绝连接）

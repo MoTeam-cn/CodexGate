@@ -5,7 +5,7 @@ import {
 } from "naive-ui";
 import { useBusy } from "@/busy";
 import { call, fmtTime, type OverviewData } from "@/api";
-import { AUDIT } from "@/labels";
+import { auditOf } from "@/labels";
 import { useIsMobile } from "@/useMedia";
 import { errText, toast } from "@/ui";
 import { formatObj } from "@/util";
@@ -143,7 +143,7 @@ onMounted(load);
             :type="a.audit === 'mismatch' ? 'error' : a.audit === 'variant' ? 'warning' : a.audit === 'match' ? 'success' : 'default'"
             :bordered="false"
           >
-            {{ AUDIT[a.audit]?.text ?? "未知" }} · {{ a.count }}
+            {{ auditOf(a.audit).text }} · {{ a.count }}
           </n-tag>
         </n-space>
         <n-alert v-else type="info" :bordered="false">还没有请求记录。发一次请求后这里会出现"响应自报模型 vs 实发模型"的判定。</n-alert>

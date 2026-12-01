@@ -1,88 +1,104 @@
-/** 全站中文文案：所有英文枚举都在这里翻译，视图里不要再出现英文状态词 */
+import { t } from "@/i18n/index.ts";
+
+/**
+ * 全站文案统一入口：英文枚举在这里翻译，视图里不要再出现英文状态词。
+ * 所有函数都走 i18n 的 t()，切换语言后（locale 是 ref）用到它们的地方会自动重算。
+ */
 export type TagType = "default" | "success" | "warning" | "error" | "info";
 
-export const PLAN: Record<string, string> = {
-  free: "免费版", plus: "Plus", pro: "Pro", team: "团队版", business: "商业版",
-  enterprise: "企业版", edu: "教育版", self_serve_business_usage_based: "企业版（按量）"
+/* ---------------- 枚举 ---------------- */
+
+const STATUS_TYPES: Record<string, TagType> = {
+  active: "success", exhausted: "warning", error: "error", disabled: "error", cooldown: "warning"
 };
 
-export const STATUS: Record<string, { text: string; type: TagType }> = {
-  active: { text: "正常", type: "success" },
-  exhausted: { text: "额度用尽", type: "warning" },
-  error: { text: "异常", type: "error" },
-  disabled: { text: "已停用", type: "error" },
-  cooldown: { text: "冷却中", type: "warning" }
+export function statusOf(code: string): { text: string; type: TagType } {
+  const text = t("status." + code);
+  return { text: text.startsWith("status.") ? code : text, type: STATUS_TYPES[code] ?? "default" };
+}
+
+/** 套餐枚举 → 词条键（下划线那种要单独映射，别靠驼峰猜） */
+const PLAN_KEYS: Record<string, string> = {
+  free: "plan.free", plus: "plan.plus", pro: "plan.pro", team: "plan.team",
+  business: "plan.business", enterprise: "plan.enterprise", edu: "plan.edu",
+  self_serve_business_usage_based: "plan.selfServeBusiness"
 };
 
-export const AUDIT: Record<string, { text: string; type: TagType }> = {
-  match: { text: "一致", type: "success" },
-  variant: { text: "同族别名", type: "warning" },
-  mismatch: { text: "疑似掺水", type: "error" },
-  unknown: { text: "未知", type: "default" }
-};
+export function planText(plan: string | null | undefined): string {
+  if (!plan) return "—";
+  const key = PLAN_KEYS[plan];
+  if (!key) return plan;
+  const text = t(key);
+  return text === key ? plan : text;
+}
 
-export const OUTCOME: Record<string, string> = {
-  ok: "成功", exhausted: "额度用尽", stream_error: "流中断", model_mismatch: "模型不符",
-  auth_error: "鉴权失败", upstream_error: "上游错误", client_error: "请求错误",
-  rate_limited: "被限流", timeout: "超时", egress_blocked: "出口被拦",
-  account_unavailable: "账号不可用", failed_over: "已换号成功", unknown: "未知"
-};
+export function auditOf(code: string): { text: string; type: TagType } {
+  const types: Record<string, TagType> = { match: "success", variant: "warning", mismatch: "error", unknown: "default" };
+  const text = t("audit." + code);
+  return { text: text.startsWith("audit.") ? code : text, type: types[code] ?? "default" };
+}
 
-export const PROTOCOL: Record<string, string> = {
-  responses: "响应接口", chat: "对话接口", images: "生图接口", models: "模型目录", usage: "用量"
-};
+export function outcomeOf(code: string): string {
+  const text = t("outcome." + code);
+  return text.startsWith("outcome.") ? code : text;
+}
 
-export const LEVEL: Record<string, { text: string; type: TagType }> = {
-  debug: { text: "调试", type: "default" },
-  info: { text: "信息", type: "info" },
-  warn: { text: "警告", type: "warning" },
-  error: { text: "错误", type: "error" }
-};
+export function protocolOf(code: string): string {
+  const text = t("protocol." + code);
+  return text.startsWith("protocol.") ? code : text;
+}
 
-export const AUTH_MODE: Record<string, string> = { oauth: "订阅账号", api_key: "API Key" };
+export function levelOf(code: string): { text: string; type: TagType } {
+  const types: Record<string, TagType> = { debug: "default", info: "info", warn: "warning", error: "error" };
+  const text = t("level." + code);
+  return { text: text.startsWith("level.") ? code : text, type: types[code] ?? "default" };
+}
 
-export const BINDING_KIND: Record<string, string> = {
-  session: "会话", thread: "线程", prompt_cache_key: "缓存键", header: "请求头"
-};
+export function authModeOf(code: string): string {
+  const text = t("auth_mode." + code);
+  return text.startsWith("auth_mode.") ? code : text;
+}
 
-/** 配置项枚举的中文说法（设置页的下拉与只读表都用它） */
-export const OPTION: Record<string, Record<string, string>> = {
-  guardMode: { strict: "严格", lenient: "宽松", off: "关闭" },
-  headerMode: { canonical: "规范（白名单）", union: "兼容（白名单 + x-*）", off: "关闭" },
-  bodyNormalize: { canonical: "规范", off: "关闭" },
-  fingerprintMode: { off: "关闭", device: "设备级", session: "会话级", full: "全量" },
-  reasoningConflict: { strict: "严格（不换号）", strip: "剔除历史", off: "关闭" },
-  telemetryInspect: { block: "拦截", strip: "剔除", log: "仅记录", off: "关闭" },
-  contextGuard: { block: "拦截", log: "仅记录", off: "关闭" },
-  modelAuditMode: { log: "仅记录", block: "拦截", off: "关闭" },
-  modelValidation: { strict: "严格", off: "关闭" },
-  ipCheckMode: { off: "关闭", warn: "告警", block: "阻断" }
+export function bindingKindOf(code: string): string {
+  const text = t("binding." + code);
+  return text.startsWith("binding.") ? code : text;
+}
+
+/** 配置项枚举的说法（设置页下拉与只读表） */
+const OPTION_VALUES: Record<string, string[]> = {
+  guardMode: ["strict", "lenient", "off"],
+  headerMode: ["canonical", "union", "off"],
+  bodyNormalize: ["canonical", "off"],
+  fingerprintMode: ["off", "device", "session", "full"],
+  reasoningConflict: ["strict", "strip", "off"],
+  telemetryInspect: ["block", "strip", "log", "off"],
+  contextGuard: ["block", "log", "off"],
+  modelAuditMode: ["log", "block", "off"],
+  modelValidation: ["strict", "off"],
+  ipCheckMode: ["off", "warn", "block"]
 };
 
 export function optionLabel(group: string, value: string): string {
-  return OPTION[group]?.[value] ?? value;
+  const key = "option." + group + "." + value;
+  const text = t(key);
+  return text === key ? value : text;
 }
 
 export function optionsOf(group: string, values: string[]): Array<{ label: string; value: string }> {
-  return values.map((v) => ({ label: optionLabel(group, v), value: v }));
+  const list = values && values.length ? values : (OPTION_VALUES[group] ?? []);
+  return list.map((v) => ({ label: optionLabel(group, v), value: v }));
 }
 
-/** 需要重启的配置项中文名 */
-export const RESTART_LABEL: Record<string, string> = {
-  port: "监听端口", host: "监听地址", publicUrl: "对外地址", dataDir: "数据目录", adminToken: "面板密钥",
-  oauthCallbackPort: "登录回调端口", logLevel: "日志级别", secret: "内部密钥",
-  transportAlpn: "传输协议（ALPN）", tlsMin: "最低 TLS 版本", tlsMax: "最高 TLS 版本",
-  tlsCiphers: "加密套件表", tlsEcdhCurve: "密钥交换曲线", tlsSigalgs: "签名算法表",
-  proxyTls: "代理是否终结 TLS", maxSockets: "最大并发连接", sseIdleTimeoutMs: "流式空闲超时",
-  imageTimeoutMs: "生图超时", maxBodyBytes: "请求体上限",
-  fingerprintOriginator: "发起来源（originator）", fingerprintUaVersion: "客户端版本号",
-  fingerprintOs: "系统标识", fingerprintArch: "架构标识", fingerprintTerm: "终端标识",
-  guardRequire: "必须携带的头", engineSignals: "引擎指纹信号", ipCheckUrl: "自检地址",
-  tokenAutoRefresh: "自动续期", tokenRefreshIntervalSec: "续期巡检间隔",
-  tokenRefreshLeadSec: "提前续期窗口", usagePollSec: "额度轮询间隔"
-};
+/** 需要重启的配置项名称 */
+export function restartLabelOf(key: string): string {
+  const k = "restart." + key;
+  const text = t(k);
+  return text === k ? key : text;
+}
 
-/** token 数 → 带千分位的中文说明 */
+/* ---------------- 数值与时间 ---------------- */
+
+/** token 数 → 带千分位的说法 */
 export function tokenText(n: number | null | undefined): string {
   if (!n || n <= 0) return "—";
   return n.toLocaleString("en-US") + " tokens";
@@ -96,41 +112,37 @@ export function compactTokens(n: number | null | undefined): string {
   return String(n);
 }
 
-/** 秒 → 中文时长 */
+/** 秒 → 「3 小时」/「2.5 天」 */
 export function durationText(sec: number | null | undefined): string {
   if (!sec || sec <= 0) return "—";
-  if (sec >= 86400) {
-    const d = sec / 86400;
-    return (Number.isInteger(d) ? d : d.toFixed(1)) + " 天";
-  }
-  if (sec >= 3600) {
-    const h = sec / 3600;
-    return (Number.isInteger(h) ? h : h.toFixed(1)) + " 小时";
-  }
-  return Math.round(sec / 60) + " 分钟";
+  if (sec >= 86400) return t("unit.day", { v: trimNum(sec / 86400) });
+  if (sec >= 3600) return t("unit.hour", { v: trimNum(sec / 3600) });
+  return t("unit.minute", { v: Math.round(sec / 60) });
 }
 
-/** 绝对时间（秒）→ 「3 小时后重置」这样的相对说法 */
+function trimNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+/** 绝对时间（秒）→ 相对说法 */
 export function relativeText(atSec: number | null | undefined, nowSec = Math.floor(Date.now() / 1000)): string {
   if (!atSec) return "—";
   const diff = atSec - nowSec;
-  if (diff <= 0) return "已到期";
-  if (diff < 60) return "不到 1 分钟";
-  if (diff < 3600) return Math.round(diff / 60) + " 分钟后";
-  if (diff < 86400) return (diff / 3600).toFixed(1).replace(/\.0$/, "") + " 小时后";
-  return (diff / 86400).toFixed(1).replace(/\.0$/, "") + " 天后";
+  if (diff <= 0) return t("time.expired");
+  if (diff < 60) return t("time.lessThanMinute");
+  return resetText(atSec, nowSec);
 }
 
-/** 浏览器本地时区名，例如 Asia/Shanghai —— 所有时间都用它渲染，避免"UTC 还是本地"的歧义 */
+/** 浏览器本地时区名，例如 Asia/Shanghai */
 export function tzName(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "本地时区";
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
   } catch {
-    return "本地时区";
+    return "local";
   }
 }
 
-/** 秒级时间戳 → 本地 "MM-DD HH:mm"（列表里够用，不上年份） */
+/** 秒级时间戳 → 本地 "MM-DD HH:mm" */
 export function fmtShort(sec: number | null | undefined): string {
   if (!sec) return "—";
   const d = new Date(sec * 1000);
@@ -142,34 +154,36 @@ export function fmtShort(sec: number | null | undefined): string {
 export function resetText(atSec: number | null | undefined, nowSec = Math.floor(Date.now() / 1000)): string {
   if (!atSec) return "—";
   const diff = atSec - nowSec;
-  if (diff <= 0) return "已到期";
-  if (diff < 3600) return Math.max(1, Math.round(diff / 60)) + " 分钟后";
-  if (diff < 86400) return (diff / 3600).toFixed(1).replace(/\.0$/, "") + " 小时后";
-  return (diff / 86400).toFixed(1).replace(/\.0$/, "") + " 天后";
+  if (diff <= 0) return t("time.expired");
+  if (diff < 3600) return t("time.inMinutes", { v: Math.max(1, Math.round(diff / 60)) });
+  if (diff < 86400) return t("time.inHours", { v: trimNum(diff / 3600) });
+  return t("time.inDays", { v: trimNum(diff / 86400) });
 }
 
 /** 一行说清某个重置点：本地时间 + 时区 + 倒计时 */
 export function resetLine(atSec: number | null | undefined): string {
   if (!atSec) return "—";
-  return fmtShort(atSec) + " 重置（" + tzName() + "）· 还有 " + resetText(atSec);
+  return fmtShort(atSec) + " " + t("text.reset") + " (" + tzName() + ") · " + resetText(atSec);
 }
 
 /** 额度：无限 / 无额度 / 具体余额，不把 null 直接甩到界面上 */
 export function creditsText(usage: any, fallbackBalance?: string | null): { text: string; type: TagType } {
   if (usage?.credits) {
     const c = usage.credits;
-    if (c.unlimited === true) return { text: "无限额度", type: "success" };
+    if (c.unlimited === true) return { text: t("credits.unlimited"), type: "success" };
     if (c.balance !== null && c.balance !== undefined && Number(c.balance) > 0) {
-      return { text: "余额 " + c.balance, type: "success" };
+      return { text: t("credits.balance", { v: c.balance }), type: "success" };
     }
-    if (c.hasCredits === false) return { text: "无额度", type: "default" };
-    return { text: "按套餐计费", type: "info" };
+    if (c.hasCredits === false) return { text: t("credits.none"), type: "default" };
+    return { text: t("credits.plan"), type: "info" };
   }
   if (fallbackBalance && fallbackBalance !== "null") return { text: fallbackBalance, type: "default" };
-  return { text: "未知", type: "default" };
+  return { text: t("common.unknown"), type: "default" };
 }
 
-export function planText(plan: string | null | undefined): string {
-  if (!plan) return "—";
-  return PLAN[plan] ?? plan;
+/** 令牌状态的标签类型 */
+export function tokenStateOf(state: string): { text: string; type: TagType } {
+  const types: Record<string, TagType> = { ok: "success", expiring: "warning", expired: "error", static: "default" };
+  const text = t("account.token." + state);
+  return { text: text.startsWith("account.token.") ? state : text, type: types[state] ?? "default" };
 }

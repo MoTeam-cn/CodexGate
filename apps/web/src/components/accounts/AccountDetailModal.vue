@@ -2,7 +2,7 @@
 import { NAlert, NButton, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NModal, NSpace, NTag, NTooltip } from "naive-ui";
 import { computed } from "vue";
 import { fmtTime, type AccountRow } from "@/api";
-import { AUTH_MODE, STATUS, creditsText, durationText, fmtShort, planText, resetText, tzName } from "@/labels";
+import { authModeOf, creditsText, durationText, fmtShort, planText, resetText, statusOf, tzName } from "@/labels";
 import { useIsMobile } from "@/useMedia";
 import TipCard from "@/components/ui/TipCard.vue";
 
@@ -17,7 +17,7 @@ const props = defineProps<{
 
 const isMobile = useIsMobile();
 const u = computed(() => props.account?.usage ?? null);
-const status = computed(() => STATUS[props.account?.status ?? ""] ?? { text: props.account?.status ?? "—", type: "default" as const });
+const status = computed(() => statusOf(props.account?.status ?? ""));
 const credits = computed(() => creditsText(u.value, props.account?.creditsBalance));
 
 function pctType(pct: number): "success" | "warning" | "error" {
@@ -41,7 +41,7 @@ function pctType(pct: number): "success" | "warning" | "error" {
         </n-descriptions-item>
         <n-descriptions-item label="邮箱">{{ u?.email ?? account.email ?? "—" }}</n-descriptions-item>
         <n-descriptions-item label="套餐">{{ planText(u?.planType ?? account.planType) }}</n-descriptions-item>
-        <n-descriptions-item label="登录方式">{{ AUTH_MODE[account.authMode] ?? account.authMode }}</n-descriptions-item>
+        <n-descriptions-item label="登录方式">{{ authModeOf(account.authMode) }}</n-descriptions-item>
         <n-descriptions-item label="账号标识">
           <span class="mono" style="font-size: 11px">{{ u?.accountId ?? account.accountId ?? "—" }}</span>
         </n-descriptions-item>

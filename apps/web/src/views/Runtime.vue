@@ -2,7 +2,7 @@
 import { h, onMounted, onUnmounted, ref } from "vue";
 import { NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, NSwitch, NTag, type DataTableColumns } from "naive-ui";
 import { call, fmtTime } from "@/api";
-import { LEVEL } from "@/labels";
+import { levelOf } from "@/labels";
 import { useIsMobile } from "@/useMedia";
 import { errText, toast } from "@/ui";
 
@@ -36,8 +36,8 @@ const columns: DataTableColumns<RuntimeRow> = [
     title: "级别", key: "level", width: 88,
     render: (r) => h(NTag, {
       size: "small", bordered: false,
-      type: LEVEL[r.level]?.type ?? "default"
-    }, { default: () => LEVEL[r.level]?.text ?? r.level })
+      type: levelOf(r.level).type
+    }, { default: () => levelOf(r.level).text })
   },
   { title: "内容", key: "msg", minWidth: 380, render: (r) => h("span", { class: "mono" }, r.msg) }
 ];
@@ -81,8 +81,8 @@ onUnmounted(() => { if (timer !== null) window.clearInterval(timer); });
         >
           <div class="row" style="justify-content: space-between">
             <span class="mono dim" style="font-size: 11px">{{ fmtTime(r.ts) }}</span>
-            <n-tag size="tiny" :bordered="false" :type="LEVEL[r.level]?.type ?? 'default'">
-              {{ LEVEL[r.level]?.text ?? r.level }}
+            <n-tag size="tiny" :bordered="false" :type="levelOf(r.level).type">
+              {{ levelOf(r.level).text }}
             </n-tag>
           </div>
           <div class="mono" style="font-size: 11px; margin-top: 2px; word-break: break-all">{{ r.msg }}</div>

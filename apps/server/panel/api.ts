@@ -34,6 +34,7 @@ export interface PanelPre {
 
 import { VERSION } from "../version.ts";
 import { checkUpdate } from "../update/check.ts";
+import { tokenInfo } from "../pool/credentials.ts";
 
 export async function handlePanelApi(
   ctx: AppContext,
@@ -87,7 +88,10 @@ export async function handlePanelApi(
             if (a.usageRaw) { try { return parseUsageSnapshot(JSON.parse(a.usageRaw)); } catch { /* ignore */ } }
             return null;
           })(),
-          lastError: a.lastError, hasAccessToken: !!a.accessToken, hasRefreshToken: !!a.refreshToken, hasApiKey: !!a.apiKey
+          lastError: a.lastError, lastErrorAt: a.lastErrorAt, lastRefresh: a.lastRefresh,
+          hasAccessToken: !!a.accessToken, hasRefreshToken: !!a.refreshToken, hasApiKey: !!a.apiKey,
+          /* 令牌健康：过期时间、剩余秒数、能否刷新（面板那一列直接用它，不猜） */
+          token: tokenInfo(a, cfg.tokenRefreshLeadSec)
         }));
         sendJson(res, 200, { accounts: list, probes: probeResults() });
         return;
@@ -102,6 +106,19 @@ export async function handlePanelApi(
         sendJson(res, 200, { ok: true, id: acc.id });
         return;
       }
+      /* 手动刷新某个账号的令牌（面板按钮）；刷新成功会自动把 error 状态拉回 active */
+      case "account.refresh": {
+        const id = Number(body.id ?? 0);
+        if (!id) { sendError(res, { status: 400, code: "missing_id", message: "缺少账号 id" }); return; }
+        try {
+          const acc = await ctx.credentials.forceRefresh(id);
+          sendJson(res, 200, { ok: true, token: tokenInfo(acc, cfg.tokenRefreshLeadSec) });
+        } catch (e: any) {
+          sendError(res, { status: 400, code: "refresh_failed", message: "刷新失败：" + e.message });
+        }
+        return;
+      }
+
       case "account.refreshToken": {
         const refreshToken = String(body.refreshToken ?? "").trim();
         if (!refreshToken) { sendError(res, { status: 400, code: "missing_refresh_token", message: "缺少 refreshToken" }); return; }

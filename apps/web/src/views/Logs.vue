@@ -5,10 +5,10 @@ import {
   NTag, type DataTableColumns
 } from "naive-ui";
 import { oneLine, tip, tipPanel } from "@/components/ui/tooltip.ts";
-import { AUDIT } from "@/labels";
+import { auditOf } from "@/labels";
 import AuditTag from "@/components/AuditTag.vue";
 import { callQuery, fmtTime, type LogRow } from "@/api";
-import { OUTCOME, PROTOCOL } from "@/labels";
+import { outcomeOf, protocolOf } from "@/labels";
 import { useIsMobile } from "@/useMedia";
 import { errText, toast } from "@/ui";
 
@@ -44,7 +44,7 @@ async function load() {
 
 const columns: DataTableColumns<LogRow> = [
   { title: "时间", key: "ts", width: 156, fixed: "left", render: (r) => h("span", { class: "mono" }, fmtTime(r.ts)) },
-  { title: "接口", key: "protocol", width: 96, render: (r) => PROTOCOL[r.protocol] ?? r.protocol },
+  { title: "接口", key: "protocol", width: 96, render: (r) => protocolOf(r.protocol) },
   {
     title: "模型链", key: "model", minWidth: 200,
     render: (r) => {
@@ -63,7 +63,7 @@ const columns: DataTableColumns<LogRow> = [
       return tip(() => line, () =>
         tipPanel({
           title: "模型链路",
-          tags: [{ text: AUDIT[r.modelAudit]?.text ?? "未知", type: r.modelAudit === "mismatch" ? "error" : r.modelAudit === "variant" ? "warning" : "success" }],
+          tags: [{ text: auditOf(r.modelAudit).text, type: r.modelAudit === "mismatch" ? "error" : r.modelAudit === "variant" ? "warning" : "success" }],
           rows: [
             { label: "请求", value: r.model || "—", strong: true },
             { label: "下发", value: r.sentModel || "—", dim: true },
@@ -78,7 +78,7 @@ const columns: DataTableColumns<LogRow> = [
   { title: "思考强度", key: "reasoningEffort", width: 96, render: (r) => r.reasoningEffort || "-" },
   { title: "账号", key: "accountId", width: 68, render: (r) => (r.accountId ?? "-") },
   { title: "状态", key: "status", width: 72, render: (r) => h(NTag, { size: "small", bordered: false, type: r.status === 200 ? "success" : "warning" }, { default: () => String(r.status) }) },
-  { title: "结果", key: "outcome", width: 112, render: (r) => OUTCOME[r.outcome] ?? r.outcome },
+  { title: "结果", key: "outcome", width: 112, render: (r) => outcomeOf(r.outcome) },
   { title: "耗时", key: "latencyMs", width: 78, render: (r) => r.latencyMs + "ms" },
   {
     title: "输入/缓存/输出", key: "tokens", width: 134,

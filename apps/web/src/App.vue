@@ -12,9 +12,13 @@ import Setup from "@/views/Setup.vue";
 import { authApi, call, dropChannel, ensureChannel, setTicket } from "@/api";
 import { checkForUpdate } from "@/composables/useUpdateCheck.ts";
 import { useHashRoute } from "@/composables/useHashRoute.ts";
+import { useI18n } from "@/i18n/index.ts";
+import { dateEnUS, enUS } from "naive-ui";
 import { netPulse } from "@/composables/useNetActivity.ts";
 import { useIsMobile } from "@/useMedia";
 import { errText, toast } from "@/ui";
+
+const { t, locale } = useI18n();
 
 const Overview = defineAsyncComponent(() => import("@/views/Overview.vue"));
 const Accounts = defineAsyncComponent(() => import("@/views/Accounts.vue"));
@@ -24,15 +28,15 @@ const Sticky = defineAsyncComponent(() => import("@/views/Sticky.vue"));
 const Runtime = defineAsyncComponent(() => import("@/views/Runtime.vue"));
 const Settings = defineAsyncComponent(() => import("@/views/Settings.vue"));
 
-const VIEWS: Array<{ key: string; label: string; comp: any }> = [
-  { key: "overview", label: "概览", comp: Overview },
-  { key: "accounts", label: "号池", comp: Accounts },
-  { key: "keys", label: "API Key", comp: Keys },
-  { key: "logs", label: "请求日志", comp: Logs },
-  { key: "sticky", label: "会话绑定", comp: Sticky },
-  { key: "runtime", label: "运行日志", comp: Runtime },
-  { key: "settings", label: "设置", comp: Settings }
-];
+const VIEWS = computed<Array<{ key: string; label: string; comp: any }>>(() => [
+  { key: "overview", label: t("nav.overview"), comp: Overview },
+  { key: "accounts", label: t("nav.accounts"), comp: Accounts },
+  { key: "keys", label: t("nav.keys"), comp: Keys },
+  { key: "logs", label: t("nav.logs"), comp: Logs },
+  { key: "sticky", label: t("nav.sticky"), comp: Sticky },
+  { key: "runtime", label: t("nav.runtime"), comp: Runtime },
+  { key: "settings", label: t("nav.settings"), comp: Settings }
+] as Array<{ key: string; label: string; comp: any }>);
 
 /** 启动流程：握手 → 判断是否初始化 → 票据/口令登录 → 进面板 */
 type Stage = "checking" | "setup" | "login" | "ready" | "fatal";
@@ -44,13 +48,13 @@ const forbidden = ref("");
 const version = ref("0.0.0");
 
 const isMobile = useIsMobile();
-const { current, go: routeGo } = useHashRoute(VIEWS.map((v) => v.key), "overview");
+const { current, go: routeGo } = useHashRoute(VIEWS.value.map((v) => v.key), "overview");
 const drawerOpen = ref(false);
 
-const menuOptions = computed(() => VIEWS.map((v) => ({ key: v.key, label: v.label })));
+const menuOptions = computed(() => VIEWS.value.map((v) => ({ key: v.key, label: v.label })));
 /** 未知路由 → 404 页（绝不兜底首页） */
-const viewComp = computed(() => VIEWS.find((v) => v.key === current.value)?.comp ?? null);
-const currentLabel = computed(() => VIEWS.find((v) => v.key === current.value)?.label ?? "");
+const viewComp = computed(() => VIEWS.value.find((v) => v.key === current.value)?.comp ?? null);
+const currentLabel = computed(() => VIEWS.value.find((v) => v.key === current.value)?.label ?? "");
 
 const themeOverrides = {
   common: {
@@ -105,7 +109,7 @@ async function logout(): Promise<void> {
   setTicket("");
   dropChannel();
   stage.value = "login";
-  toast.success("已退出登录");
+  toast.success(t("auth.logout"));
 }
 
 /** 切页：写 hash（刷新后回到同一页）+ 顶部进度条脉冲 */
@@ -122,12 +126,12 @@ onMounted(() => { void boot(); });
 defineExpose({ logout });
 window.addEventListener("cgw:logout", () => void logout());
 window.addEventListener("cgw:forbidden", (e: Event) => {
-  forbidden.value = (e as CustomEvent).detail || "没有访问权限";
+  forbidden.value = (e as CustomEvent).detail || t("err.forbiddenTitle");
 });
 </script>
 
 <template>
-  <n-config-provider :theme="darkTheme" :locale="zhCN" :date-locale="dateZhCN" :theme-overrides="themeOverrides">
+  <n-config-provider :theme="darkTheme" :locale="locale === 'zh' ? zhCN : enUS" :date-locale="locale === 'zh' ? dateZhCN : dateEnUS" :theme-overrides="themeOverrides">
     <n-message-provider :max="3" placement="top">
       <n-dialog-provider>
         <n-notification-provider :max="4" placement="bottom-right">
@@ -150,9 +154,9 @@ window.addEventListener("cgw:forbidden", (e: Event) => {
             <main class="app-main" :style="{ padding: isMobile ? '10px' : '16px 20px' }">
               <n-spin v-if="stage === 'checking'" size="large" style="display: block; margin: 80px auto" />
 
-              <n-card v-else-if="stage === 'fatal'" size="small" title="无法连接服务器" :style="{ maxWidth: '460px', margin: '48px auto' }">
+              <n-card v-else-if="stage === 'fatal'" size="small" :title="t('auth.fatal')" :style="{ maxWidth: '460px', margin: '48px auto' }">
                 <div class="dim">{{ fatal }}</div>
-                <n-button style="margin-top: 12px" @click="boot()">重试</n-button>
+                <n-button style="margin-top: 12px" @click="boot()">{{ t("common.retry") }}</n-button>
               </n-card>
 
               <Setup v-else-if="stage === 'setup'" @done="boot()" />

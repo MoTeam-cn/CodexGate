@@ -2,7 +2,7 @@
 import { h, onMounted, ref } from "vue";
 import { NAlert, NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, type DataTableColumns } from "naive-ui";
 import { call, fmtTime } from "@/api";
-import { BINDING_KIND } from "@/labels";
+import { bindingKindOf } from "@/labels";
 import { useIsMobile } from "@/useMedia";
 import { errText, toast } from "@/ui";
 
@@ -26,7 +26,7 @@ async function load() {
 
 const columns: DataTableColumns<BindingRow> = [
   { title: "会话键", key: "sessionKey", minWidth: 240, render: (r) => h("span", { class: "mono" }, r.sessionKey.slice(0, 56)) },
-  { title: "类型", key: "kind", width: 110, render: (r) => BINDING_KIND[r.kind] ?? r.kind },
+  { title: "类型", key: "kind", width: 110, render: (r) => bindingKindOf(r.kind) },
   { title: "账号", key: "accountId", width: 78 },
   { title: "创建", key: "createdAt", width: 160, render: (r) => fmtTime(r.createdAt) },
   { title: "过期", key: "expiresAt", width: 160, render: (r) => fmtTime(r.expiresAt) },
@@ -68,7 +68,7 @@ onMounted(load);
         <n-card v-for="r in rows" :key="r.sessionKey" size="small" embedded>
           <div class="mono" style="font-size: 11px; word-break: break-all">{{ r.sessionKey.slice(0, 48) }}</div>
           <div class="dim" style="font-size: 11px; margin-top: 4px">
-            账号 #{{ r.accountId }} · {{ BINDING_KIND[r.kind] ?? r.kind }} · 过期 {{ fmtTime(r.expiresAt) }}
+            账号 #{{ r.accountId }} · {{ bindingKindOf(r.kind) }} · 过期 {{ fmtTime(r.expiresAt) }}
           </div>
         </n-card>
       </n-space>

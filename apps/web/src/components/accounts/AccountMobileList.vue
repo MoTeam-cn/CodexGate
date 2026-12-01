@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { useI18n } from "@/i18n/index.ts";
 import { NButton, NCard, NEmpty, NSpace, NSpin, NTag, NTooltip } from "naive-ui";
 import TipCard from "@/components/ui/TipCard.vue";
 import type { AccountRow, ProbeRow } from "@/api";
-import { AUTH_MODE, STATUS, creditsText, fmtShort, planText, resetText, tzName } from "@/labels";
+import { authModeOf, creditsText, fmtShort, planText, resetText, statusOf, tokenStateOf, tzName } from "@/labels";
 
 /** 手机端号池卡片：一行标签概览，细节进 tooltip，避免卡片又高又挤 */
 const props = defineProps<{
@@ -18,9 +19,11 @@ const emit = defineEmits<{
   (e: "usage", row: AccountRow): void;
   (e: "revive", row: AccountRow): void;
   (e: "remove", row: AccountRow): void;
+  (e: "refreshToken", row: AccountRow): void;
 }>();
+const { t } = useI18n();
 
-const statusOf = (row: AccountRow) => STATUS[row.status] ?? { text: row.status, type: "default" as const };
+const statusTagOf = (row: AccountRow) => statusOf(row.status);
 
 function windowTip(row: AccountRow, kind: "primary" | "secondary") {
   const w = row.usage?.[kind];
@@ -57,10 +60,13 @@ function windowTip(row: AccountRow, kind: "primary" | "secondary") {
           <div class="cell-line dim" style="font-size: 11px">
             <span>{{ planText(row.planType) }}</span>
             <span>·</span>
-            <span>{{ AUTH_MODE[row.authMode] ?? row.authMode }}</span>
+            <span>{{ authModeOf(row.authMode) }}</span>
           </div>
         </div>
-        <n-tag size="small" :bordered="false" :type="statusOf(row).type">{{ statusOf(row).text }}</n-tag>
+        <n-tag size="small" :bordered="false" :type="statusTagOf(row).type">{{ statusTagOf(row).text }}</n-tag>
+        <n-tag v-if="row.token" size="tiny" :bordered="false" :type="tokenStateOf(row.token.state).type">
+          {{ t("account.col.token") }} · {{ tokenStateOf(row.token.state).text }}
+        </n-tag>
       </div>
 
       <div v-if="row.usage" class="cell-line" style="margin-top: 8px">
@@ -88,11 +94,14 @@ function windowTip(row: AccountRow, kind: "primary" | "secondary") {
       </div>
 
       <n-space style="margin-top: 10px" :size="6">
-        <n-button size="tiny" @click="emit('detail', row)">详情</n-button>
-        <n-button size="tiny" @click="emit('probe', row)">模型</n-button>
-        <n-button size="tiny" :loading="isBusy('usage:' + row.id)" @click="emit('usage', row)">额度</n-button>
-        <n-button size="tiny" @click="emit('revive', row)">恢复</n-button>
-        <n-button size="tiny" type="error" ghost @click="emit('remove', row)">删除</n-button>
+        <n-button size="tiny" @click="emit('detail', row)">{{ t("account.action.detail") }}</n-button>
+        <n-button size="tiny" @click="emit('probe', row)">{{ t("account.action.probe") }}</n-button>
+        <n-button size="tiny" :loading="isBusy('usage:' + row.id)" @click="emit('usage', row)">{{ t("account.col.credits") }}</n-button>
+        <n-button v-if="row.token?.refreshable" size="tiny" quaternary :loading="isBusy('token:' + row.id)" @click="emit('refreshToken', row)">
+          {{ t("account.action.refreshToken") }}
+        </n-button>
+        <n-button size="tiny" @click="emit('revive', row)">{{ t("account.action.revive") }}</n-button>
+        <n-button size="tiny" type="error" ghost @click="emit('remove', row)">{{ t("common.delete") }}</n-button>
       </n-space>
     </n-card>
   </n-space>

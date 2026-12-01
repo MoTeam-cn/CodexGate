@@ -2,7 +2,9 @@ import { h } from "vue";
 import { NButton, NDropdown, NProgress, NSpace, NTag, type DataTableColumns } from "naive-ui";
 import { oneLine, tip, tipPanel } from "@/components/ui/tooltip.ts";
 import type { AccountRow, ProbeRow } from "@/api.ts";
-import { AUTH_MODE, STATUS, creditsText, durationText, fmtShort, planText, resetText, tzName } from "@/labels.ts";
+import { tokenStateOf } from "@/labels.ts";
+import { authModeOf, creditsText, durationText, fmtShort, planText, resetText, statusOf, tzName } from "@/labels.ts";
+import { t } from "@/i18n/index.ts";
 
 /**
  * 号池表格列：每格只占一行（长内容进 tooltip），
@@ -15,16 +17,15 @@ export interface AccountColumnHandlers {
   onUsage: (row: AccountRow) => void;
   onRevive: (row: AccountRow) => void;
   onRemove: (row: AccountRow) => void;
+  onRefreshToken: (row: AccountRow) => void;
   probes: () => Record<number, ProbeRow>;
   /** 容器够宽就平铺全部操作，不够才收进「⋯」 */
   wide: () => boolean;
 }
 
-/**
- * 额度窗口：一行里直接给出「进度条 + 已用% + 还有多久重置」，
- * 不用悬停也能看到"下次什么时候重置"；tooltip 只补绝对时间（本地时区）。
- */
 interface UsageWindowLike { usedPercent: number | null; windowSec: number | null; resetAt: number | null }
+
+/** 额度窗口：进度条 + 已用% + 还有多久重置，tooltip 只补绝对时间 */
 function windowCell(win: UsageWindowLike | undefined, label: string) {
   if (!win || win.usedPercent === null) return h("span", { class: "dim" }, "—");
   const used = win.usedPercent ?? 0;
@@ -41,66 +42,97 @@ function windowCell(win: UsageWindowLike | undefined, label: string) {
     tipPanel({
       title: label,
       tags: [
-        { text: "已用 " + (Math.round(used * 10) / 10) + "%", type: used >= 95 ? "error" : used >= 80 ? "warning" : "success" },
-        { text: "窗口 " + durationText(win.windowSec), type: "info" }
+        { text: t("text.used") + " " + (Math.round(used * 10) / 10) + "%", type: used >= 95 ? "error" : used >= 80 ? "warning" : "success" },
+        { text: t("text.window") + " " + durationText(win.windowSec), type: "info" }
       ],
       rows: [
-        { label: "重置", value: fmtShort(win.resetAt), strong: true },
-        { label: "时区", value: tzName(), dim: true },
-        { label: "距现在", value: resetText(win.resetAt), strong: true }
+        { label: t("text.reset"), value: fmtShort(win.resetAt), strong: true },
+        { label: t("text.tz"), value: tzName(), dim: true },
+        { label: t("text.now"), value: resetText(win.resetAt), strong: true }
       ]
+    })
+  );
+}
+
+/**
+ * 令牌格：一眼看出 access_token 还能用多久。
+ * 服务端会在过期前自动刷新，这一列存在的意义是"能看见它确实在刷"。
+ */
+function tokenCell(row: AccountRow) {
+  const info = row.token;
+  if (!info) return h("span", { class: "dim" }, "—");
+  const s = tokenStateOf(info.state);
+  const tag = h(NTag, { size: "small", bordered: false, type: s.type }, { default: () => s.text });
+
+  const rows: Array<{ label: string; value: string; strong?: boolean; dim?: boolean }> = [];
+  if (info.expiresAt) {
+    rows.push({ label: t("account.token.expiresAt"), value: fmtShort(info.expiresAt) + " (" + tzName() + ")", strong: true });
+    rows.push({ label: t("text.now"), value: resetText(info.expiresAt), strong: true });
+  }
+  rows.push({ label: t("account.token.lastRefresh"), value: info.lastRefresh ? fmtShort(info.lastRefresh) : t("time.never"), dim: true });
+  rows.push({
+    label: t("account.token.refreshable"),
+    value: info.refreshable ? t("common.yes") : t("account.token.notRefreshable"),
+    dim: !info.refreshable
+  });
+
+  return tip(() => tag, () =>
+    tipPanel({
+      title: t("account.token.title"),
+      tags: [{ text: s.text, type: s.type }],
+      rows,
+      note: info.refreshable ? t("account.token.autoHint", { sec: 300 }) : undefined
     })
   );
 }
 
 export function accountColumns(h2: AccountColumnHandlers): DataTableColumns<AccountRow> {
   return [
-    { title: "#", key: "id", width: 46, fixed: "left" },
+    { title: t("account.col.id"), key: "id", width: 46, fixed: "left" },
     {
-      title: "账号",
+      title: t("account.col.name"),
       key: "name",
       minWidth: 150,
       render: (row) =>
         tip(
           () =>
             oneLine(
-              h("span", { style: "font-weight: 500" }, row.name || row.email || "未命名"),
-              h(NTag, { size: "tiny", bordered: false, style: "opacity:.8" },
-                { default: () => AUTH_MODE[row.authMode] ?? row.authMode })
+              h("span", { style: "font-weight: 500" }, row.name || row.email || t("account.unnamed")),
+              h(NTag, { size: "tiny", bordered: false, style: "opacity:.8" }, { default: () => authModeOf(row.authMode) })
             ),
           () =>
             tipPanel({
-              title: row.name || "账号",
-              tags: [{ text: AUTH_MODE[row.authMode] ?? row.authMode, type: "info" }, { text: planText(row.planType), type: "default" }],
+              title: row.name || t("account.col.name"),
+              tags: [{ text: authModeOf(row.authMode), type: "info" }, { text: planText(row.planType), type: "default" }],
               rows: [
-                { label: "邮箱", value: row.email || "—", strong: true },
-                { label: "标识", value: row.accountId || "—", dim: true }
+                { label: t("account.email"), value: row.email || "—", strong: true },
+                { label: t("account.identifier"), value: row.accountId || "—", dim: true }
               ]
             })
         )
     },
-    { title: "套餐", key: "planType", width: 72, render: (r) => planText(r.planType) },
+    { title: t("account.col.plan"), key: "planType", width: 76, render: (r) => planText(r.planType) },
     {
-      title: "状态",
+      title: t("account.col.status"),
       key: "status",
       width: 88,
       render: (row) => {
-        const s = STATUS[row.status] ?? { text: row.status, type: "default" as const };
+        const s = statusOf(row.status);
         const tag = h(NTag, { size: "small", bordered: false, type: s.type }, { default: () => s.text });
         if (!row.disabledReason) return tag;
         return tip(() => tag, () =>
           tipPanel({
-            title: "账号状态",
+            title: t("account.statusTitle"),
             tags: [{ text: s.text, type: s.type }],
-            rows: [{ label: "原因", value: row.disabledReason ?? "—" }]
+            rows: [{ label: t("account.reason"), value: row.disabledReason ?? "—" }]
           })
         );
       }
     },
-    { title: "5H 额度", key: "primary", width: 126, render: (r) => windowCell(r.usage?.primary, "5H 额度") },
-    { title: "7D 额度", key: "secondary", width: 126, render: (r) => windowCell(r.usage?.secondary, "7D 额度") },
+    { title: t("account.col.primary"), key: "primary", width: 126, render: (r) => windowCell(r.usage?.primary, t("account.col.primary")) },
+    { title: t("account.col.secondary"), key: "secondary", width: 126, render: (r) => windowCell(r.usage?.secondary, t("account.col.secondary")) },
     {
-      title: "额度",
+      title: t("account.col.credits"),
       key: "credits",
       width: 84,
       render: (r) => {
@@ -108,67 +140,70 @@ export function accountColumns(h2: AccountColumnHandlers): DataTableColumns<Acco
         const tag = h(NTag, { size: "small", bordered: false, type: c.type }, { default: () => c.text });
         return tip(() => tag, () =>
           tipPanel({
-            title: "额度",
+            title: t("account.col.credits"),
             tags: [
               { text: c.text, type: c.type },
-              { text: r.usage?.allowed === false ? "不可调用" : "可调用", type: r.usage?.allowed === false ? "error" : "success" }
+              { text: r.usage?.allowed === false ? t("account.token.expired") : t("common.yes"), type: r.usage?.allowed === false ? "error" : "success" }
             ],
-            rows: [
-              { label: "套餐", value: planText(r.planType), strong: true },
-              { label: "超额", value: r.usage?.credits.overageLimitReached ? "已触达上限" : "未触达", dim: !r.usage?.credits.overageLimitReached }
-            ]
+            rows: [{ label: t("account.col.plan"), value: planText(r.planType), strong: true }]
           })
         );
       }
     },
+    { title: t("account.col.token"), key: "token", width: 96, render: (r) => tokenCell(r) },
     {
-      title: "探活",
+      title: t("account.col.probe"),
       key: "probe",
       width: 92,
       render: (row) => {
         const p = h2.probes()[row.id];
-        if (!p) return h("span", { class: "dim" }, "未测");
+        if (!p) return h("span", { class: "dim" }, t("probe.notTested"));
         const tag = h(NTag, { size: "small", bordered: false, type: p.ok ? (p.degraded ? "warning" : "success") : "error" },
-          { default: () => (p.ok ? p.latencyMs + "ms" : "失败") });
+          { default: () => (p.ok ? p.latencyMs + "ms" : t("probe.failed")) });
         const same = p.servedModel === p.model;
         return tip(() => tag, () =>
           tipPanel({
-            title: "最近一次探活",
+            title: t("probe.last"),
             tags: [
-              { text: p.ok ? "通过" : "失败", type: p.ok ? "success" : "error" },
-              { text: p.model ?? "未指定模型", type: "info" }
+              { text: p.ok ? t("probe.pass") : t("probe.failed"), type: p.ok ? "success" : "error" },
+              { text: p.model ?? t("probe.noModel"), type: "info" }
             ],
             rows: p.ok
               ? [
-                  { label: "总耗时", value: p.latencyMs + " 毫秒", strong: true },
-                  { label: "首字", value: p.ttftMs !== undefined ? p.ttftMs + " 毫秒" : "—", dim: true },
-                  { label: "自报模型", value: p.servedModel ?? "未上报", strong: !same, dim: same }
+                  { label: t("text.total"), value: t("unit.ms", { v: p.latencyMs }), strong: true },
+                  { label: t("text.ttft"), value: p.ttftMs !== undefined ? t("unit.ms", { v: p.ttftMs }) : "—", dim: true },
+                  { label: t("text.served"), value: p.servedModel ?? t("probe.notReported"), strong: !same, dim: same }
                 ]
-              : [{ label: "原因", value: p.message }],
-            note: p.ok && !same ? "上游自报模型与请求不一致，注意掺水" : undefined
+              : [{ label: t("account.reason"), value: p.message }],
+            note: p.ok && !same ? t("probe.diluted") : undefined
           })
         );
       }
     },
     {
-      title: "操作",
+      title: t("account.col.ops"),
       key: "ops",
-      /* 宽度跟着内容走：空间够就 300px 摊开，不够才 210px 折叠 */
-      width: h2.wide() ? 300 : 210,
+      /* 宽度跟着内容走：空间够就 360px 摊开，不够才 210px 折叠 */
+      width: h2.wide() ? 360 : 210,
       fixed: "right",
       render: (row) => {
         const primary = [
-          h(NButton, { size: "tiny", onClick: () => h2.onDetail(row) }, { default: () => "详情" }),
-          h(NButton, { size: "tiny", onClick: () => h2.onProbe(row) }, { default: () => "模型/探活" }),
-          h(NButton, { size: "tiny", loading: h2.isBusy("usage:" + row.id), onClick: () => h2.onUsage(row) }, { default: () => "刷新额度" })
+          h(NButton, { size: "tiny", onClick: () => h2.onDetail(row) }, { default: () => t("account.action.detail") }),
+          h(NButton, { size: "tiny", onClick: () => h2.onProbe(row) }, { default: () => t("account.action.probe") }),
+          h(NButton, { size: "tiny", loading: h2.isBusy("usage:" + row.id), onClick: () => h2.onUsage(row) }, { default: () => t("account.action.usage") })
         ];
-        /* 空间够：恢复/删除也直接摆出来（都带独立 loading / 二次确认） */
         if (h2.wide()) {
           return h(NSpace, { size: 4, wrap: false }, {
             default: () => [
               ...primary,
-              h(NButton, { size: "tiny", quaternary: true, loading: h2.isBusy("revive:" + row.id), onClick: () => h2.onRevive(row) }, { default: () => "恢复" }),
-              h(NButton, { size: "tiny", type: "error", ghost: true, loading: h2.isBusy("delete:" + row.id), onClick: () => h2.onRemove(row) }, { default: () => "删除" })
+              h(NButton, {
+                size: "tiny", quaternary: true,
+                disabled: !row.token?.refreshable || h2.isBusy("token:" + row.id),
+                loading: h2.isBusy("token:" + row.id),
+                onClick: () => h2.onRefreshToken(row)
+              }, { default: () => t("account.action.refreshToken") }),
+              h(NButton, { size: "tiny", quaternary: true, loading: h2.isBusy("revive:" + row.id), onClick: () => h2.onRevive(row) }, { default: () => t("account.action.revive") }),
+              h(NButton, { size: "tiny", type: "error", ghost: true, loading: h2.isBusy("delete:" + row.id), onClick: () => h2.onRemove(row) }, { default: () => t("common.delete") })
             ]
           });
         }
@@ -178,10 +213,11 @@ export function accountColumns(h2: AccountColumnHandlers): DataTableColumns<Acco
             h(NDropdown, {
               trigger: "click",
               options: [
-                { label: "恢复账号", key: "revive" },
-                { label: "删除账号", key: "remove", props: { style: "color:#e88080" } }
+                { label: t("account.action.refreshToken"), key: "token", disabled: !row.token?.refreshable },
+                { label: t("account.action.revive"), key: "revive" },
+                { label: t("account.action.remove"), key: "remove", props: { style: "color:#e88080" } }
               ],
-              onSelect: (key: string) => (key === "revive" ? h2.onRevive(row) : h2.onRemove(row))
+              onSelect: (key: string) => (key === "token" ? h2.onRefreshToken(row) : key === "revive" ? h2.onRevive(row) : h2.onRemove(row))
             }, { default: () => h(NButton, { size: "tiny", quaternary: true }, { default: () => "⋯" }) })
           ]
         });

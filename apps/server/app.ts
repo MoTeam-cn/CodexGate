@@ -121,16 +121,34 @@ export async function createApp(env: Record<string, string | undefined>): Promis
   const fastify = buildFastify(ctx);
 
   const timers: NodeJS.Timeout[] = [];
-  if (cfg.tokenAutoRefresh) {
-    const t = setInterval(async () => {
-      for (const a of listAccounts(db)) {
-        if (a.authMode !== "oauth" || !a.refreshToken) continue;
-        if (!credentials.needsRefresh(a)) continue;
-        try { await credentials.ensure(a.id); } catch (e: any) { log.warn("令牌巡检失败 #" + a.id + ": " + e.message); }
+
+  /**
+   * 令牌巡检：链式 setTimeout（不是 setInterval），每轮重新读 cfg，
+   * 这样面板里改「自动刷新/间隔/提前量」立刻生效，不用重启。
+   *
+   * 规则：只处理 oauth 且有 refresh_token 的账号，且只有"快过期"或"已经过期"才真去刷。
+   */
+  const tokenSweep = async () => {
+    if (!cfg.tokenAutoRefresh) return;
+    for (const a of listAccounts(db)) {
+      if (a.authMode !== "oauth" || !a.refreshToken) continue;
+      if (!credentials.needsRefresh(a)) continue;
+      try {
+        await credentials.ensure(a.id);
+      } catch (e: any) {
+        log.warn("令牌巡检失败 #" + a.id + ": " + e.message);
       }
-    }, cfg.tokenRefreshIntervalSec * 1000);
-    t.unref?.(); timers.push(t);
-  }
+    }
+  };
+  const scheduleTokenSweep = () => {
+    const t = setTimeout(async () => {
+      try { await tokenSweep(); } catch (e: any) { log.warn("令牌巡检异常: " + e.message); }
+      scheduleTokenSweep();
+    }, Math.max(15, cfg.tokenRefreshIntervalSec) * 1000);
+    t.unref?.();
+    timers.push(t);
+  };
+  scheduleTokenSweep();
   {
     const t = setInterval(async () => {
       for (const a of listAccounts(db)) {

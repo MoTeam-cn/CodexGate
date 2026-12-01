@@ -3,6 +3,7 @@ import { NButton, NModal, NTag, NTooltip } from "naive-ui";
 import { computed, ref, watch } from "vue";
 import { REPO, ackVersion, isAcked, useUpdateCheck } from "@/composables/useUpdateCheck.ts";
 import { renderMarkdown } from "@/util/md.ts";
+import { useI18n } from "@/i18n/index.ts";
 
 /**
  * 顶栏版本号 + 更新提示。
@@ -11,13 +12,14 @@ import { renderMarkdown } from "@/util/md.ts";
 const props = defineProps<{ version: string; compact?: boolean }>();
 
 const { info, checking, hasUpdate, lastCheckedText, checkForUpdate } = useUpdateCheck();
+const { t, locale } = useI18n();
 const open = ref(false);
 
 const notesHtml = computed(() => renderMarkdown(info.value?.notes ?? ""));
 const publishedText = computed(() => {
   const p = info.value?.publishedAt;
   if (!p) return "";
-  return new Date(p).toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit" });
+  return new Date(p).toLocaleString(locale.value === "zh" ? "zh-CN" : "en-GB", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit" });
 });
 
 watch(
@@ -50,55 +52,54 @@ async function manualCheck(): Promise<void> {
     <template #trigger>
       <n-tag size="small" :bordered="false" class="mono">v{{ version }}</n-tag>
     </template>
-    {{ checking ? "正在检查更新…" : "版本 " + version + " · 上次检查 " + lastCheckedText }}
+    {{ checking ? t("common.loading") : "v" + version + " · " + lastCheckedText }}
   </n-tooltip>
 
   <n-tag v-else size="small" :bordered="false" type="warning" style="cursor: pointer" @click="show">
-    可更新 v{{ info?.latest }}
+    {{ t("update.available", { v: info?.latest ?? "" }) }}
   </n-tag>
 
   <n-modal
     v-model:show="open"
     preset="card"
-    title="发现新版本"
+    :title="t('update.title')"
     :bordered="false"
     :style="{ maxWidth: '560px', width: '92vw' }"
     :segmented="{ content: true, footer: 'soft' }"
   >
     <div class="update-versions">
       <div class="update-version is-old">
-        <span class="dim">当前</span>
+        <span class="dim">{{ t("update.current") }}</span>
         <span class="mono">v{{ info?.current }}</span>
       </div>
       <span class="update-arrow">→</span>
       <div class="update-version is-new">
-        <span class="dim">最新</span>
+        <span class="dim">{{ t("update.latest") }}</span>
         <span class="mono">v{{ info?.latest }}</span>
       </div>
       <n-tag v-if="info?.tag && info.tag !== 'v' + info.latest" size="tiny" :bordered="false">{{ info.tag }}</n-tag>
     </div>
 
     <div class="update-meta">
-      <span v-if="publishedText">发布于 {{ publishedText }}</span>
+      <span v-if="publishedText">{{ t("update.publishedAt", { d: publishedText }) }}</span>
       <span v-if="publishedText" class="dot">·</span>
-      <span>{{ info?.via === "server" ? "数据源：服务端出口" : "数据源：浏览器直连" }}</span>
+      <span>{{ info?.via === "server" ? t("update.viaServer") : t("update.viaBrowser") }}</span>
     </div>
 
     <div v-if="notesHtml" class="md-body" v-html="notesHtml" />
 
-    <div v-else class="md-body dim">这次 Release 没有写说明。</div>
+    <div v-else class="md-body dim">{{ t("update.noNotes") }}</div>
 
     <div class="update-hint">
-      升级：<code>docker pull ghcr.io/moteam-cn/codexgate:latest</code> 后重建容器，
-      或 <code>git pull</code> 后重新 <code>npm --prefix web run build</code>。
-      检查结果缓存 6 小时。
+      {{ t("update.upgradeHint") }}
+      <code>docker pull ghcr.io/moteam-cn/codexgate:latest</code>
     </div>
 
     <template #footer>
       <div class="row" style="justify-content: space-between; width: 100%">
-        <n-button size="small" :loading="checking" @click="manualCheck">重新检查</n-button>
+        <n-button size="small" :loading="checking" @click="manualCheck">{{ t("update.recheck") }}</n-button>
         <n-button size="small" type="primary" tag="a" :href="info?.url ?? 'https://github.com/' + REPO" target="_blank" rel="noreferrer">
-          去 GitHub
+          {{ t("update.openGithub") }}
         </n-button>
       </div>
     </template>

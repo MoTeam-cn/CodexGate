@@ -158,6 +158,14 @@ export interface OverviewData {
   now: number;
 }
 
+export interface TokenInfo {
+  state: "ok" | "expiring" | "expired" | "static";
+  expiresAt: number | null;
+  secondsLeft: number | null;
+  refreshable: boolean;
+  lastRefresh: number;
+}
+
 export interface AccountRow {
   id: number;
   name: string;
@@ -181,6 +189,10 @@ export interface AccountRow {
   usageCheckedAt: number | null;
   usageError: string | null;
   lastError: string | null;
+  lastErrorAt?: number | null;
+  lastRefresh?: number;
+  /** 令牌健康：状态 / 过期时间 / 剩余秒数 / 能否刷新 */
+  token?: TokenInfo | null;
   hasAccessToken: boolean;
   hasRefreshToken: boolean;
   hasApiKey: boolean;

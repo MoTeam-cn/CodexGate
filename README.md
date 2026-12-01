@@ -13,6 +13,29 @@
 - **更新检查**：面板直接问 GitHub Releases 拿最新版本，跟后端版本比；结果在浏览器缓存 6 小时
 - **依赖**：单进程 + SQLite，不需要 Redis，也不需要 Docker
 
+## 令牌自动刷新
+
+订阅账号的 access_token 由**服务端自己维持**，不用你管：
+
+- 巡检：每 `tokenRefreshIntervalSec` 秒（默认 60）扫一遍，剩余寿命小于 `tokenRefreshLeadSec`（默认 300）就刷
+- 请求路径：每次调用前确认令牌还够用，快过期就先刷（同一账号并发只刷一次）
+- 401 兜底：上游突然 401 时，立即强制刷新并重发同一份请求（responses / chat / images 三条路都有）
+- refresh_token 失效（invalid_grant 等）：账号自动标成「异常」并提示重新登录，不再拿死票打接口
+- 全部热更：设置页「令牌刷新」里改开关/间隔/提前量，保存即生效
+
+账号列表新增「令牌」列：有效 / 即将过期 / 已过期 / 不可刷新，tooltip 里有精确到期时间、剩余时长、上次刷新时间；行内还有「刷新令牌」按钮（想立刻换票时用）。
+
+## 多语言
+
+面板支持中文 / English 切换（顶栏右侧），选择记在 localStorage；naive-ui 组件内部文案、日期格式也跟着切。
+
+```
+apps/web/src/i18n/zh.ts   基准词典（新增文案先写这里）
+apps/web/src/i18n/en.ts   英文词典（测试会强制两边键一致）
+```
+
+用法：`const { t } = useI18n();` → `t("account.col.token")`，支持 `{n}` 占位；缺词回落到中文，再缺则原样输出键名（开发期一眼能看见漏了）。
+
 ## 快速开始
 
 Docker（镜像在 GHCR，基于 `node:24-bookworm-slim`）：
