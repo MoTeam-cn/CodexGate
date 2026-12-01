@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { newRequestId, sessionKeyOf } from "../ids.ts";
+import { sessionKeyOf } from "../ids.ts";
+import { takeReqId } from "../store/reqlog.ts";
 import { readJson } from "../http/body.ts";
 import { sendError, sendJson } from "../http/respond.ts";
 import { buildOutboundHeaders, pairsToObject } from "../upstream/headers.ts";
@@ -21,34 +22,19 @@ import type { AppContext } from "../context.ts";
 /** /v1/chat/completions：给只认 chat 协议的客户端用；内部一律走 Responses */
 export async function handleChat(ctx: AppContext, req: IncomingMessage, res: ServerResponse, auth: any): Promise<void> {
   const { cfg, db, log, scheduler } = ctx;
-  const reqId = newRequestId();
+  /* 与 v1 的兜底日志共用同一个 reqId，保证一条请求一行日志 */
+  const reqId = takeReqId(req);
   const started = Date.now();
   const key = auth.apiKey;
   const clientPairs = rawHeaderPairs(req.rawHeaders);
 
-  let chatReq: any;
-  try {
-    chatReq = await readJson(req, cfg.maxBodyBytes);
-  } catch (e: any) {
-    sendError(res, { status: 400, code: "invalid_json", requestId: reqId, message: e.message });
-    return;
-  }
-
-  const fallbackModel = ctx.models.firstSlug();
-  const model = String(chatReq.model ?? fallbackModel);
-  if (cfg.modelDisabled.includes(model)) {
-    sendError(res, { status: 404, code: "model_not_found", requestId: reqId, message: "模型 " + model + " 已被网关隐藏" });
-    return;
-  }
-  if (key && key.modelAllow.length && !key.modelAllow.includes(model)) {
-    sendError(res, { status: 403, code: "model_not_allowed", requestId: reqId, message: "该 Key 不允许使用模型 " + model });
-    return;
-  }
+  /** 日志里用的模型名（解析出请求体之后再填） */
+  let logModel = "";
 
   /** 网关自己拒绝也要进日志（详见 responses.ts 里同名工具） */
   const reject = (o: { status: number; code: string; message: string; type?: string }): void => {
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model,
+      reqId, ts: nowSec(), protocol: "chat", model: logModel, sentModel: logModel,
       status: o.status, outcome: o.status >= 500 ? "upstream_error" : "client_error", errorCode: o.code,
       latencyMs: Date.now() - started, accountId: null, keyId: key?.id ?? null,
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
@@ -56,6 +42,26 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     });
     sendError(res, { ...o, type: o.type ?? "invalid_request_error", requestId: reqId });
   };
+
+  let chatReq: any;
+  try {
+    chatReq = await readJson(req, cfg.maxBodyBytes);
+  } catch (e: any) {
+    reject({ status: 400, code: "invalid_json", message: e.message });
+    return;
+  }
+
+  const fallbackModel = ctx.models.firstSlug();
+  const model = String(chatReq.model ?? fallbackModel);
+  logModel = model;
+  if (cfg.modelDisabled.includes(model)) {
+    reject({ status: 404, code: "model_not_found", message: "模型 " + model + " 已被网关隐藏" });
+    return;
+  }
+  if (key && key.modelAllow.length && !key.modelAllow.includes(model)) {
+    reject({ status: 403, code: "model_not_allowed", message: "该 Key 不允许使用模型 " + model });
+    return;
+  }
 
   const sessionKey = sessionKeyOf({
     threadId: headerValue(req.headers["thread-id"] as any),

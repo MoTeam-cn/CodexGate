@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { H, RESPONSE_DROP_HEADERS } from "../constants.ts";
-import { newRequestId, sessionKeyOf } from "../ids.ts";
+import { sessionKeyOf } from "../ids.ts";
+import { takeReqId } from "../store/reqlog.ts";
 import { readJson, readRaw } from "../http/body.ts";
 import { sendError, sendJson, setUpstreamHeaders } from "../http/respond.ts";
 import { buildOutboundHeaders, pairsToObject } from "../upstream/headers.ts";
@@ -29,7 +30,8 @@ const ZERO_USAGE: TokenUsage = { inputTokens: 0, cachedInputTokens: 0, cacheWrit
 
 export async function handleResponses(ctx: AppContext, req: IncomingMessage, res: ServerResponse, auth: any): Promise<void> {
   const { cfg, db, log, scheduler } = ctx;
-  const reqId = newRequestId();
+  /* 与 v1 的兜底日志共用同一个 reqId，保证一条请求一行日志 */
+  const reqId = takeReqId(req);
   const started = Date.now();
   const key = auth.apiKey;
   const clientPairs = rawHeaderPairs(req.rawHeaders);
@@ -56,8 +58,8 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     if (enforce && cfg.guardMode !== "off") {
       const check = checkIdentity(clientPairs, cfg);
       if (!check.ok && cfg.guardMode === "strict") {
-        sendError(res, {
-          status: 400, code: "invalid_client_identity", type: "invalid_request_error", requestId: reqId,
+        reject({
+          status: 400, code: "invalid_client_identity",
           message: "请求缺少 Codex 客户端身份头：" + check.missing.join(", ")
         });
         return;
@@ -71,7 +73,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
   try {
     body = JSON.parse(raw.toString("utf8") || "{}");
   } catch {
-    sendError(res, { status: 400, code: "invalid_json", requestId: reqId, message: "请求体不是合法 JSON" });
+    reject({ status: 400, code: "invalid_json", message: "请求体不是合法 JSON" });
     return;
   }
 

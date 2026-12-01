@@ -1565,6 +1565,20 @@ async function smokeTests(): Promise<void> {
   const ov = await r.json();
   ok(ov.accounts.total === 1 && ov.keys >= 1, "概览统计（账号 1 个，Key 至少 1 个，含多模型白名单那条）");
 
+  /*
+   * 日志唯一性：等兜底日志的窗口（4s）过去，再确认每条请求只有一行。
+   * 之前的坑是 v1 与路由各生成一个 reqId，去重失效 → 每次请求两行。
+   */
+  await new Promise((res2) => setTimeout(res2, 5000));
+  r = await fetch(base + "/panel/api?action=logs&limit=200", { headers: admin });
+  const finalLogs = (await r.json()).logs ?? [];
+  const ids = finalLogs.map((x: any) => x.reqId);
+  eq(ids.length, new Set(ids).size, "每条请求只有一行日志（reqId 不重复）");
+  const unlogged = finalLogs.filter((x: any) => x.errorCode === "unlogged");
+  if (unlogged.length) console.log("  [debug] unlogged 行：" + unlogged.map((x: any) => x.protocol + "/" + x.status + "/" + x.reqId + "/" + String(x.detail).slice(0, 60)).join(" | "));
+  eq(unlogged.length, 0, "没有残留的 unlogged 占位日志");
+  ok(finalLogs.filter((x: any) => x.totalTokens > 0).length >= 1, "真实日志（带 token 用量）确实落库了");
+
   await app.close();
   await mock.close();
 

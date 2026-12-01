@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { RESPONSE_DROP_HEADERS } from "../constants.ts";
-import { newRequestId } from "../ids.ts";
+import { takeReqId } from "../store/reqlog.ts";
 import { readRaw, parseMultipart } from "../http/body.ts";
 import { sendError, setUpstreamHeaders } from "../http/respond.ts";
 import { buildOutboundHeaders, pairsToObject } from "../upstream/headers.ts";
@@ -18,10 +18,26 @@ import type { AppContext } from "../context.ts";
  */
 export async function handleImages(ctx: AppContext, req: IncomingMessage, res: ServerResponse, auth: any, kind: "generations" | "edits"): Promise<void> {
   const { cfg, db, log, scheduler } = ctx;
-  const reqId = newRequestId();
+  /* 与 v1 的兜底日志共用同一个 reqId，保证一条请求一行日志 */
+  const reqId = takeReqId(req);
   const started = Date.now();
   const key = auth.apiKey;
   const clientPairs = rawHeaderPairs(req.rawHeaders);
+
+  /** 日志里用的模型名（解析出请求体之后再填） */
+  let logModel = "";
+
+  /** 网关自己拒绝也要进日志（详见 responses.ts 里同名工具） */
+  const reject = (o: { status: number; code: string; message: string; type?: string }): void => {
+    insertRequestLog(db, {
+      reqId, ts: nowSec(), protocol: "images", model: logModel, sentModel: logModel,
+      status: o.status, outcome: o.status >= 500 ? "upstream_error" : "client_error", errorCode: o.code,
+      latencyMs: Date.now() - started, accountId: null, keyId: key?.id ?? null,
+      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+      detail: o.message.slice(0, 600)
+    });
+    sendError(res, { ...o, type: o.type ?? "invalid_request_error", requestId: reqId });
+  };
 
   const raw = await readRaw(req, cfg.maxBodyBytes);
   const contentType = String(req.headers["content-type"] ?? "");
@@ -29,28 +45,29 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
   try {
     payload = parseImageRequest(raw, contentType, kind, cfg.imageModel);
   } catch (e: any) {
-    sendError(res, { status: 400, code: "invalid_request", requestId: reqId, message: "生图请求体解析失败：" + e.message });
+    reject({ status: 400, code: "invalid_request", message: "生图请求体解析失败：" + e.message });
     return;
   }
 
   const model = String(payload.model ?? cfg.imageModel);
+  logModel = model;
   if (cfg.modelDisabled.includes(model)) {
-    sendError(res, { status: 404, code: "model_not_found", requestId: reqId, message: "模型 " + model + " 已被网关隐藏" });
+    reject({ status: 404, code: "model_not_found", message: "模型 " + model + " 已被网关隐藏" });
     return;
   }
   /* 生图模型不在 /models 目录里（codex 是编译期常量 gpt-image-2），
      所以只放行显式配置的清单，避免把任意 model 字符串转发给上游 */
   const imageAllowed = cfg.imageModels.length ? cfg.imageModels : [cfg.imageModel];
   if (!imageAllowed.includes(model)) {
-    sendError(res, {
-      status: 404, code: "model_not_found", requestId: reqId,
+    reject({
+      status: 404, code: "model_not_found",
       message: "生图模型 " + model + " 不在允许清单里（当前允许：" + imageAllowed.join(" / ") +
         "）。改「设置 → 生图模型」或 config.yaml 的 imageModels"
     });
     return;
   }
   if (!payload.prompt) {
-    sendError(res, { status: 400, code: "missing_prompt", requestId: reqId, message: "缺少 prompt" });
+    reject({ status: 400, code: "missing_prompt", message: "缺少 prompt" });
     return;
   }
 
@@ -58,7 +75,7 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
   for (let attempt = 1; attempt <= 2; attempt++) {
     const pick = scheduler.pick({ sessionKey: "", kind: "none", exclude, keyMode: key?.reasoningConflict ?? null, model, protocol: "images" });
     if (!pick.account) {
-      sendError(res, { status: 503, code: "no_available_account", type: "server_error", requestId: reqId, message: "号池没有可用账号" });
+      reject({ status: 503, code: "no_available_account", type: "server_error", message: "号池没有可用账号" });
       return;
     }
     // 生图不吃 reasoning，直接允许换号重试

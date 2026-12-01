@@ -177,6 +177,12 @@ export function openDb(dataDir: string): Db {
   ensureColumn(raw, "accounts", "user_id", "TEXT");
   /* 一条请求一行日志：靠 req_id 去重（见 logs.ts 的先删后插） */
   raw.exec("CREATE INDEX IF NOT EXISTS idx_request_logs_req ON request_logs(req_id)");
+  /* 旧版本每个请求都会多写一条 error_code=unlogged 的占位行（已修），这里清掉历史噪音 */
+  try {
+    raw.exec("DELETE FROM request_logs WHERE error_code = 'unlogged'");
+  } catch {
+    /* 老库没有这一列也无所谓 */
+  }
   return { raw, path: file };
 }
 

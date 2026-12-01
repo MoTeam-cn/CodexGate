@@ -24,6 +24,24 @@ export function wasLogged(reqId: string): boolean {
   return !!reqId && logged.has(reqId);
 }
 
+import { newRequestId } from "../ids.ts";
+
+/**
+ * 取这条请求的 reqId：v1 插件早就绑好了就直接用，没有才新建。
+ *
+ * 血泪教训：v1 绑一个 id、路由又自己 newRequestId() 新建一个，
+ * 兜底日志和路由日志用的是**两个不同 id** —— 去重完全失效，
+ * 面板上每次请求都变成"占位一条 + 真实一条"两行。
+ */
+export function takeReqId(target: object): string {
+  const bound = reqIdOf(target);
+  if (bound) return bound;
+  const id = newRequestId();
+  bindReqId(target, id);
+  (target as any).__cgwReqId = id;
+  return id;
+}
+
 export function bindReqId(target: object, reqId: string): void {
   bound.set(target, reqId);
 }
