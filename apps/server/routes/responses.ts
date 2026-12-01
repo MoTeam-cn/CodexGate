@@ -267,7 +267,20 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     };
 
     if (!clientWantsStream) {
-      const collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent);
+      /* 同 chat：聚合读取抛错必须就地兜住，否则客户端永远等不到响应 */
+      let collected: Awaited<ReturnType<typeof collectResponseSse>>;
+      try {
+        collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent, cfg.sseIdleTimeoutMs);
+      } catch (e: any) {
+        log.warn("responses 聚合失败 account=" + account.id + ": " + e.message);
+        reject({
+          status: 502,
+          code: e?.code === "upstream_idle_timeout" ? "upstream_idle_timeout" : "aggregate_failed",
+          type: "server_error",
+          message: "上游没有读完：" + String(e?.message ?? e).slice(0, 200)
+        });
+        return;
+      }
       const finalResponse = collected.response;
       if (!finalResponse) {
         insertRequestLog(db, {

@@ -55,6 +55,11 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   const fallbackModel = ctx.models.firstSlug();
   const model = String(chatReq.model ?? fallbackModel);
   logModel = model;
+
+  /* 请求摘要进日志：排查"客户端到底发了什么/要不要流式"时这是唯一线索 */
+  const reqSummary = "stream=" + (chatReq.stream === true ? 1 : 0) +
+    " msgs=" + (Array.isArray(chatReq.messages) ? chatReq.messages.length : 0) +
+    " tools=" + (Array.isArray(chatReq.tools) ? chatReq.tools.length : 0);
   if (cfg.modelDisabled.includes(model)) {
     reject({ status: 404, code: "model_not_found", message: "模型 " + model + " 已被网关隐藏" });
     return;
@@ -159,10 +164,22 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   };
 
   if (!clientWantsStream) {
-    const collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent);
+    /*
+     * 这里必须兜住异常：以前 collectResponseSse 抛错（上游空闲、解压失败、body 过大）
+     * 会一路逃出 handler，客户端等到自己超时为止 —— 表现就是"一直没有响应"。
+     */
+    let collected: Awaited<ReturnType<typeof collectResponseSse>> | null = null;
+    try {
+      collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent, cfg.sseIdleTimeoutMs);
+    } catch (e: any) {
+      log.warn("chat 聚合失败 account=" + account.id + ": " + e.message);
+      const code = e?.code === "upstream_idle_timeout" ? "upstream_idle_timeout" : "aggregate_failed";
+      reject({ status: 502, code, type: "server_error", message: "上游没有读完：" + String(e?.message ?? e).slice(0, 200) });
+      return;
+    }
     const parsed = collected.response;
     if (!parsed) {
-      sendError(res, { status: 502, code: "invalid_upstream_response", type: "server_error", requestId: reqId, message: "上游没有返回完整响应：" + (collected.error ?? "未知") });
+      reject({ status: 502, code: "invalid_upstream_response", type: "server_error", message: "上游没有返回完整响应：" + (collected.error ?? "未知") });
       return;
     }
     const audit = new ModelAudit();
@@ -173,7 +190,8 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
       reqId, ts: nowSec(), protocol: "chat", model, sentModel: model, responseModel: audit.model(), modelAudit: verdict,
       accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
       status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage,
-      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"])
+      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+      detail: reqSummary
     });
     if (key) addKeyUsage(db, key.id, usage, today());
     sendJson(res, 200, responseToChat(parsed, model, reqId));
@@ -224,7 +242,8 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
       responseModel: audit.model(), modelAudit: modelVerdict(model, audit.model()),
       accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
       status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage,
-      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"])
+      clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+      detail: reqSummary
     });
     if (key) addKeyUsage(db, key.id, usage, today());
   });

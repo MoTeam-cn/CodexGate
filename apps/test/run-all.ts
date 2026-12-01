@@ -673,6 +673,37 @@ async function unitTests(): Promise<void> {
     }
     eq(svc.limitFor("gpt-6-astra", 2), 475000, "按账号算上下文窗口（500k × 95%）");
     eq(svc.limitFor("gpt-6-astra", 1), 0, "账号 1 没有这个模型 → 0");
+  console.log("\n[unit] 超时兜底（读请求体 / 读上游响应体不会挂死）");
+  {
+    const { EventEmitter } = await import("node:events");
+    const { readRaw } = await import("../server/http/body.ts");
+    const { readDecoded } = await import("../server/upstream/decode.ts");
+
+    /* 客户端发一半不发：readRaw 必须超时报错，而不是永远等 */
+    const fakeReq: any = new EventEmitter();
+    fakeReq.destroy = () => { /* nothing */ };
+    const t0 = Date.now();
+    const bodyErr = await readRaw(fakeReq, 1024, 150).then(() => null, (e: any) => e);
+    ok(!!bodyErr && bodyErr.code === "body_timeout", "读客户端请求体超时会报 body_timeout");
+    ok(Date.now() - t0 < 3000, "而且是在超时窗口内返回的，不会挂死");
+
+    /* 上游发完不关连接（keep-alive）：readDecoded 必须空闲超时，而不是等 socket 自己断 */
+    const stream: any = new EventEmitter();
+    stream.destroy = () => { /* nothing */ };
+    stream.pipe = () => stream;
+    const idleErr = await readDecoded(stream, {}, 1024 * 1024, 150).then(() => null, (e: any) => e);
+    ok(!!idleErr && idleErr.code === "upstream_idle_timeout", "读上游响应体空闲超时会报 upstream_idle_timeout");
+
+    /* 正常结束要能读到数据 */
+    const okStream: any = new EventEmitter();
+    okStream.destroy = () => { /* nothing */ };
+    okStream.pipe = () => okStream;
+    const got = readDecoded(okStream, {}, 1024, 5000);
+    okStream.emit("data", Buffer.from("hello"));
+    okStream.emit("end");
+    eq((await got).toString("utf8"), "hello", "正常流能完整读出");
+  }
+
     ok(!Object.prototype.hasOwnProperty.call(loadConfig({}), "defaultModel"), "配置里已经没有默认模型这一项");
     db2.raw.close();
   console.log("\n[unit] 日志统计（时长 / 首字 / 速度 / token 口径）");

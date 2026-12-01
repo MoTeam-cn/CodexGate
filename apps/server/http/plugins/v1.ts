@@ -34,7 +34,39 @@ function withLogging(ctx: AppContext, req: IncomingMessage, res: ServerResponse,
       userAgent: String(req.headers["user-agent"] ?? "")
     });
   });
-  void run(startedAt);
+  /*
+   * 兜住 handler 里任何逃逸的异常。以前这里直接 void run()，异常被 promise 吞掉：
+   * 客户端既拿不到响应也拿不到错误，只能等到自己超时 —— 这就是"一直没有响应"。
+   */
+  void run(startedAt).catch((e: any) => {
+    const msg = String(e?.message ?? e);
+    try {
+      ctx.log.error("请求处理异常 protocol=" + protocol + " req=" + rid + ": " + msg);
+      ctx.runtimeLog.add("error", "请求处理异常 " + protocol + ": " + msg.slice(0, 180));
+    } catch { /* ignore */ }
+    try {
+      insertRequestLog(ctx.db, {
+        reqId: rid, ts: nowSec(), protocol, status: 502, outcome: "upstream_error",
+        errorCode: "handler_error", latencyMs: Date.now() - startedAt,
+        clientIp: String(req.socket?.remoteAddress ?? ""), userAgent: String(req.headers["user-agent"] ?? ""),
+        detail: ("网关内部异常：" + msg).slice(0, 600)
+      });
+    } catch { /* ignore */ }
+    try {
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(502, { "content-type": "application/json; charset=utf-8", "x-request-id": rid });
+        res.end(JSON.stringify({
+          error: {
+            message: "网关处理异常：" + msg.slice(0, 200),
+            type: "server_error",
+            code: "handler_error"
+          }
+        }));
+      } else if (!res.writableEnded) {
+        try { res.end(); } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+  });
 }
 
 function unauthorized(res: ServerResponse, reason = "invalid_api_key"): void {
