@@ -58,6 +58,11 @@ export function loadConfig(env: Env): Config {
     publicUrl: stripSlash(env.PUBLIC_URL ?? ""),
     dataDir: path.resolve(env.DATA_DIR ?? "./data"),
     panelPath: normalizePanelPath(env.PANEL_PATH ?? "/panel"),
+    /* 更新检查：仓库、镜像源、是否走代理、服务端缓存时长 */
+    updateRepo: (env.UPDATE_REPO ?? "MoTeam-cn/CodexGate").trim(),
+    updateApiBase: stripSlash((env.UPDATE_API_BASE ?? "https://api.github.com").trim() || "https://api.github.com"),
+    updateUseProxy: bool(env.UPDATE_USE_PROXY, true),
+    updateCacheSec: num(env.UPDATE_CACHE_SEC, 6 * 3600),
     secret: env.SECRET ?? "",
 
     upstreamBase: stripSlash(env.UPSTREAM_BASE ?? CHATGPT_CODEX_BASE_URL),

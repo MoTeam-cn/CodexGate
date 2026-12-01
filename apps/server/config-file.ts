@@ -14,6 +14,7 @@ export const HOT_KEYS = [
   "reasoningConflict", "telemetryInspect",
   "modelValidation", "modelDisabled", "contextGuard", "contextHeadroom",
   "imageModel", "imageModels",
+  "updateRepo", "updateApiBase", "updateUseProxy", "updateCacheSec",
   "modelAuditMode", "modelAuditAlertPct",
   "bodyNormalize", "egressBlockLoc", "ipCheckMode",
   "probeEnabled", "probeIntervalSec",
@@ -49,6 +50,8 @@ const KEY_TO_ENV: Record<string, string> = {
   modelValidation: "MODEL_VALIDATION", modelDisabled: "MODEL_DISABLED",
   contextGuard: "CONTEXT_GUARD", contextHeadroom: "CONTEXT_HEADROOM",
   imageModel: "IMAGE_MODEL", imageModels: "IMAGE_MODELS",
+  updateRepo: "UPDATE_REPO", updateApiBase: "UPDATE_API_BASE",
+  updateUseProxy: "UPDATE_USE_PROXY", updateCacheSec: "UPDATE_CACHE_SEC",
   modelAuditMode: "MODEL_AUDIT_MODE", modelAuditAlertPct: "MODEL_AUDIT_ALERT_PCT",
   engineSignals: "ENGINE_FINGERPRINT_SIGNALS", probeEnabled: "PROBE_ENABLED", probeIntervalSec: "PROBE_INTERVAL_SEC",
   tokenAutoRefresh: "TOKEN_AUTO_REFRESH", tokenRefreshIntervalSec: "TOKEN_REFRESH_INTERVAL_SEC",
@@ -145,6 +148,10 @@ hot:
   contextHeadroom: ${cfg.contextHeadroom}
   imageModel: "${cfg.imageModel}"
   imageModels: "${cfg.imageModels.join(",")}"
+  updateRepo: "${cfg.updateRepo}"
+  updateApiBase: "${cfg.updateApiBase}"
+  updateUseProxy: ${cfg.updateUseProxy}
+  updateCacheSec: ${cfg.updateCacheSec}
   modelAuditMode: "${cfg.modelAuditMode}"        # log | block | off
   modelAuditAlertPct: ${cfg.modelAuditAlertPct}
   egressBlockLoc: [${cfg.egressBlockLoc.map((x) => '"' + x + '"').join(", ")}]

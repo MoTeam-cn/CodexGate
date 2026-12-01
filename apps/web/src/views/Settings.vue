@@ -2,6 +2,7 @@
 import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NSkeleton, NSpace, NTag } from "naive-ui";
 import AdvancedSection from "@/components/settings/AdvancedSection.vue";
 import AboutSection from "@/components/settings/AboutSection.vue";
+import UpdateSourceSection from "@/components/settings/UpdateSourceSection.vue";
 import ModelSection from "@/components/settings/ModelSection.vue";
 import NetworkSection from "@/components/settings/NetworkSection.vue";
 import RestartSection from "@/components/settings/RestartSection.vue";
@@ -81,6 +82,11 @@ const {
         <n-collapse-item title="高级（谨慎修改）" name="advanced">
           <template #header-extra><n-tag size="tiny" :bordered="false" type="warning">技术项</n-tag></template>
           <AdvancedSection :hot="hot" :on-touch="touch" />
+        </n-collapse-item>
+
+        <n-collapse-item title="更新源（镜像 / 代理）" name="update">
+          <template #header-extra><n-tag size="tiny" :bordered="false">更新</n-tag></template>
+          <UpdateSourceSection :hot="hot" :on-touch="touch" />
         </n-collapse-item>
 
         <n-collapse-item title="关于（版本 / 更新）" name="about">

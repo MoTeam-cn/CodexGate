@@ -57,6 +57,14 @@ export interface Config {
   contextHeadroom: number;
   /** 管理面板挂载路径，例如 /panel、/manage/x（默认 /panel） */
   panelPath: string;
+  /** 更新检查：仓库（owner/repo） */
+  updateRepo: string;
+  /** 更新检查：GitHub API 基址（国内可换成镜像，如 https://api.kkgithub.com） */
+  updateApiBase: string;
+  /** 更新检查：服务端查询是否走 upstreamProxy（默认 true） */
+  updateUseProxy: boolean;
+  /** 更新检查：服务端结果缓存秒数（默认 6 小时） */
+  updateCacheSec: number;
   imageModel: string;
   /** 允许转发的生图模型 id 白名单（/models 里没有，只能显式配置） */
   imageModels: string[];

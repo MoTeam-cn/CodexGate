@@ -96,11 +96,25 @@ npm --prefix web run dev              # 面板热更新（自动代理 /api）
 
 ## 更新检查
 
-后端不查 GitHub（它可能连不上外网），由**浏览器**直接请求 `api.github.com` 拿最新 release，
-和 `sys.status` 返回的版本比对；结果存 localStorage，**6 小时内不重复请求**（未登录时 GitHub 限额 60 次/小时）。
+有新版时**进面板就会弹一次窗**（同一版本只弹一次，之后顶栏留一个黄色标签）。链路：
 
-> 仓库是私有的，公开 API 看不到 → 检查会提示"拿不到发布信息"。想让更新检查生效，
-> 把仓库/镜像改成公开，或构建时用 `VITE_UPDATE_REPO=owner/repo` 指向公开镜像。
+1. 前端先问服务端 `update.check` —— 走网关自己的出口，可套代理、可换镜像源，国内也能查；
+2. 服务端查不到时，浏览器再直连 `api.github.com` 兜底；
+3. 两边都失败就明说原因，**不伪造版本、不亮"可更新"标记**。
+
+结果在浏览器 localStorage 缓存 **6 小时**（GitHub 未登录限额 60 次/小时），服务端另有 6 小时内存缓存；
+点「重新检查」会强制绕过两层缓存。
+
+```yaml
+hot:
+  updateRepo: "MoTeam-cn/CodexGate"
+  updateApiBase: "https://api.github.com"   # 国内换反代前缀，例 https://gh-proxy.com/https://api.github.com
+  updateUseProxy: true                      # 服务端查询走「网络与出口」里的代理
+  updateCacheSec: 21600                     # 服务端缓存 6 小时
+```
+
+> 仓库目前是私有的，公开 API 看不到它的 Release，所以默认会提示"拿不到发布信息"。
+> 把仓库设为公开，或把 `updateRepo` 指向你的公开镜像，检查立刻生效。
 
 ## 许可
 

@@ -15,7 +15,8 @@ const cacheHint = computed(() => {
   const v = info.value;
   if (!v) return "还没检查过（首次打开面板会自动查一次）";
   if (v.error) return "上次检查失败：" + v.error;
-  return "上次检查 " + lastCheckedText.value + " · 6 小时内不再自动请求 GitHub";
+  const via = v.via === "server" ? "服务端出口" : "浏览器直连";
+  return "上次检查 " + lastCheckedText.value + "（" + via + "） · 6 小时内不再重复检查";
 });
 </script>
 

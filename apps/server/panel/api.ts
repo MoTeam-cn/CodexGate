@@ -33,6 +33,7 @@ export interface PanelPre {
 }
 
 import { VERSION } from "../version.ts";
+import { checkUpdate } from "../update/check.ts";
 
 export async function handlePanelApi(
   ctx: AppContext,
@@ -172,6 +173,13 @@ export async function handlePanelApi(
         sendJson(res, 200, { ok: true, refreshed: ids.length });
         return;
       }
+      /* 更新检查（服务端出口，可走代理/镜像）：前端在浏览器直连失败时用它 */
+      case "update.check": {
+        const r = await checkUpdate(cfg, body.force === true);
+        sendJson(res, 200, r);
+        return;
+      }
+
       /* 生图自检：真的发一次 /images/generations，确认模型 id 与账号权限 */
       case "image.test": {
         const model = String(body.model ?? cfg.imageModel).trim() || cfg.imageModel;

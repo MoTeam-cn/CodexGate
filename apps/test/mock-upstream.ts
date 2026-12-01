@@ -8,6 +8,8 @@ export interface MockOptions {
   models?: any[];
   /** 强制某个状态码（测试冷却/封印） */
   failStatus?: number;
+  /** 模拟 GitHub Releases API：ok=有 v9.9.9 / missing=404 / limit=403 */
+  github?: "ok" | "missing" | "limit";
 }
 
 export function startMock(options: MockOptions = {}): Promise<{ url: string; close: () => Promise<void>; hits: any[] }> {
@@ -66,6 +68,38 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
           response: { model: probeBody.model, usage: { input_tokens: 24, output_tokens: 1 }, output: [] }
         }) + "\n\n");
         res.end();
+        return;
+      }
+
+      /* 假装是 GitHub API：更新检查会打 /repos/{repo}/releases/latest 与 /tags */
+      if (url.pathname.includes("/repos/")) {
+        if (options.github === "missing") {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Not Found" }));
+          return;
+        }
+        if (options.github === "limit") {
+          res.writeHead(403, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "API rate limit exceeded" }));
+          return;
+        }
+        if (url.pathname.endsWith("/releases/latest")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            tag_name: "v9.9.9", name: "v9.9.9",
+            html_url: "https://github.com/mock/repo/releases/tag/v9.9.9",
+            published_at: "2026-11-30T00:00:00Z",
+            body: "mock release notes"
+          }));
+          return;
+        }
+        if (url.pathname.endsWith("/tags")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify([{ name: "v8.8.8" }]));
+          return;
+        }
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ message: "Not Found" }));
         return;
       }
 

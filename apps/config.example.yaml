@@ -23,6 +23,10 @@ hot:
   contextHeadroom: 0.1
   imageModel: "gpt-image-1"
   imageModels: "gpt-image-2,gpt-image-1.5,gpt-image-1"   # 允许转发的生图模型（不在 /models 里，只能显式列）
+  updateRepo: "MoTeam-cn/CodexGate"
+  updateApiBase: "https://api.github.com"     # 国内连不上就换成反代前缀，如 https://gh-proxy.com/https://api.github.com
+  updateUseProxy: true                        # 服务端查询走「网络与出口」里的代理
+  updateCacheSec: 21600                       # 服务端缓存 6 小时
   modelAuditMode: "log"        # log | block | off
   modelAuditAlertPct: 20
   egressBlockLoc: ["CN", "IR", "KP", "SY", "CU"]

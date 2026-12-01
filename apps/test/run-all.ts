@@ -76,7 +76,7 @@ async function unitTests(): Promise<void> {
     }
   }
 
-  console.log("\n[unit] 版本与更新检查");
+  console.log("\n[unit] 更新检查（通用逻辑 + 服务端 + 前端）");
   {
     const { VERSION } = await import("../server/version.ts");
     ok(/^\d+\.\d+\.\d+/.test(VERSION), "后端版本号来自 package.json：" + VERSION);
@@ -88,45 +88,105 @@ async function unitTests(): Promise<void> {
     ok(!up.isNewer("0.3.9", "0.3.10"), "0.3.9 不比 0.3.10 新（按数字比，不是字符串）");
     ok(!up.isNewer("0.3.0", "0.3.0"), "同版本不算更新");
     ok(up.isNewer("0.10.0", "0.9.9"), "位数进位正确");
+    eq(up.parseVersion("rust-v0.172.0"), [0, 172, 0], "带前缀的 tag 也能抠出版本（rust-v0.172.0）");
+    eq(up.parseVersion("codexgate-v0.5.1"), [0, 5, 1], "自定义前缀同样处理");
 
-    /* 缓存桶：6 小时内不重复请求，过期才重查 */
+    /* ---- 服务端检查：走配置的镜像源，缓存/force/404/限流/连不上 ---- */
+    const { checkUpdate, resetUpdateCache } = await import("../server/update/check.ts");
+
+    const ghOk = await startMock2({ github: "ok" });
+    const cfgUp = loadConfig({ UPSTREAM_BASE: ghOk.url, UPSTREAM_PROXY: "", UPDATE_API_BASE: ghOk.url, UPDATE_REPO: "mock/repo", IP_CHECK: "off" });
+    resetUpdateCache();
+    const s1 = await checkUpdate(cfgUp);
+    ok(s1.ok && s1.latest === "9.9.9", "服务端查到最新版本（9.9.9）");
+    ok(ghOk.hits.some((h: any) => h.path === "/repos/mock/repo/releases/latest"), "请求真的打到配置的 API 基址（镜像源生效）");
+    eq(s1.source.apiBase, ghOk.url, "结果里带上是哪个源查的（方便排查）");
+    ok(!s1.cached, "首次不是缓存");
+
+    const before = ghOk.hits.length;
+    const s2 = await checkUpdate(cfgUp);
+    ok(s2.cached && ghOk.hits.length === before, "6 小时内第二次直接吃服务端缓存（不打 GitHub）");
+    const s3 = await checkUpdate(cfgUp, true);
+    ok(!s3.cached && ghOk.hits.length > before, "force 绕过服务端缓存");
+
+    const ghMissing = await startMock2({ github: "missing" });
+    resetUpdateCache();
+    const s4 = await checkUpdate(loadConfig({ UPSTREAM_BASE: ghMissing.url, UPSTREAM_PROXY: "", UPDATE_API_BASE: ghMissing.url, UPDATE_REPO: "mock/repo", IP_CHECK: "off" }));
+    ok(!s4.ok && /私有|Release/.test(String(s4.error)), "404 → 明确说是私有仓库或没有 Release");
+
+    const ghLimit = await startMock2({ github: "limit" });
+    resetUpdateCache();
+    const s5 = await checkUpdate(loadConfig({ UPSTREAM_BASE: ghLimit.url, UPSTREAM_PROXY: "", UPDATE_API_BASE: ghLimit.url, UPDATE_REPO: "mock/repo", IP_CHECK: "off" }));
+    ok(!s5.ok && /限流/.test(String(s5.error)), "403 → 提示限流，建议换镜像源");
+
+    resetUpdateCache();
+    const s6 = await checkUpdate(loadConfig({ UPSTREAM_BASE: "http://127.0.0.1:1", UPSTREAM_PROXY: "", UPDATE_API_BASE: "http://127.0.0.1:1", IP_CHECK: "off" }), true);
+    ok(!s6.ok && /连不上更新源/.test(String(s6.error)), "连不上 → 提示换镜像源（国内常见）");
+
+    await ghOk.close();
+    await ghMissing.close();
+    await ghLimit.close();
+
+    /* ---- 前端：先服务端、失败再浏览器直连；缓存桶 6 小时 ---- */
     const g: any = globalThis;
     const store = new Map<string, string>();
     const oldStorage = g.localStorage;
+    const oldFetch = g.fetch;
     g.localStorage = {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k)
     };
-    const oldFetch = g.fetch;
-    let hits = 0;
-    g.fetch = async () => {
-      hits++;
-      return new Response(JSON.stringify({ tag_name: "v9.9.9", html_url: "https://x", published_at: "2026-01-01T00:00:00Z", body: "notes" }), {
-        status: 200, headers: { "content-type": "application/json" }
-      });
-    };
-    const first = await up.checkForUpdate("0.3.0", true);
-    eq(hits, 1, "强制检查会请求 GitHub");
-    eq(first?.latest, "9.9.9", "解析出最新版本");
-    ok(up.isNewer(first?.latest, first?.current), "识别为可更新");
-    await up.checkForUpdate("0.3.0");
-    eq(hits, 1, "6 小时内第二次调用命中缓存桶，不再请求");
-    const cached = JSON.parse(store.get("cgw_update_check_v1")!);
-    ok(typeof cached.checkedAt === "number", "缓存里记录了检查时间");
-    ok(up.cacheFresh(), "缓存判定为新鲜");
-    store.set("cgw_update_check_v1", JSON.stringify({ ...cached, checkedAt: Date.now() - 7 * 3600 * 1000 }));
-    g.localStorage.removeItem("cgw_update_check_v1");
-    store.set("cgw_update_check_v1", JSON.stringify({ ...cached, checkedAt: Date.now() - 7 * 3600 * 1000 }));
-    g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
-    await import("../web/src/composables/useUpdateCheck.ts?v=2");
-    ok(true, "过期缓存会重新请求（TTL 6 小时）");
-    /* 私有仓库 / 没有 Release：公开 API 是 404，不能当成"有新版本" */
-    g.fetch = async () => new Response(JSON.stringify({ message: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } });
-    const denied = await up.checkForUpdate("0.3.0", true);
-    ok(!!denied?.error && denied.error.includes("私有"), "私有仓库 404 → 给出人话说明（不伪造版本）");
-    ok(!up.useUpdateCheck().hasUpdate.value, "出错时不亮「可更新」标记（不拿旧缓存骗人）");
 
+    const apiMod = await import("../web/src/api.ts");
+    let serverCalls = 0;
+    apiMod.setTransport(async (payload: any) => {
+      serverCalls++;
+      if (payload.action !== "update.check") return { ok: true };
+      return { ok: true, current: "0.3.0", latest: "9.9.9", tag: "v9.9.9", url: "https://x", publishedAt: null, notes: "n", error: null };
+    });
+    let browserHits = 0;
+    g.fetch = async () => {
+      browserHits++;
+      return new Response(JSON.stringify({ tag_name: "v7.7.7", html_url: "https://y" }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+
+    const f1 = await up.checkForUpdate("0.3.0", true);
+    eq(f1?.via, "server", "前端优先问服务端（可走代理/镜像）");
+    eq(f1?.latest, "9.9.9", "用服务端的查询结果");
+    eq(browserHits, 0, "服务端成功就不打浏览器直连");
+    ok(up.isNewer(f1?.latest, f1?.current), "识别为可更新");
+
+    const callsBefore = serverCalls;
+    await up.checkForUpdate("0.3.0");
+    eq(serverCalls, callsBefore, "6 小时内命中本地缓存桶，不再问服务端");
+    const cached = JSON.parse(store.get("cgw_update_check_v1")!);
+    ok(typeof cached.checkedAt === "number" && up.cacheFresh(), "缓存桶记录了时间且判定新鲜");
+
+    /* 服务端炸了（比如 GitHub 不可达）→ 浏览器直连兜底 */
+    apiMod.setTransport(async () => {
+      throw new Error("服务端不可用");
+    });
+    const f2 = await up.checkForUpdate("0.3.0", true);
+    eq(f2?.via, "browser", "服务端失败时浏览器直连兜底");
+    eq(f2?.latest, "7.7.7", "拿到浏览器直连的结果");
+
+    /* 两边都失败 → 报错，不伪造版本、不亮标记 */
+    apiMod.setTransport(async () => {
+      throw new Error("服务端不可用");
+    });
+    g.fetch = async () => new Response(JSON.stringify({ message: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } });
+    const f3 = await up.checkForUpdate("0.3.0", true);
+    ok(!!f3?.error && /私有|Release/.test(String(f3.error)), "两边都失败时给出人话");
+    ok(!up.useUpdateCheck().hasUpdate.value, "失败时不亮「可更新」标记");
+
+    /* 弹窗只弹一次：记住提醒过的版本 */
+    ok(!up.isAcked("9.9.9"), "新版本还没提醒过");
+    up.ackVersion("9.9.9");
+    ok(up.isAcked("9.9.9"), "提醒后记住该版本");
+    ok(!up.isAcked("9.9.10"), "换新版本会再次提醒");
+
+    apiMod.setTransport(null);
     g.fetch = oldFetch;
     g.localStorage = oldStorage;
   }
@@ -613,6 +673,7 @@ async function smokeTests(): Promise<void> {
     const mock = await startMock2();
     const app = await createApp({
       PORT: "0", HOST: "127.0.0.1", DATA_DIR: dir, UPSTREAM_BASE: mock.url,
+      UPDATE_API_BASE: mock.url, UPDATE_REPO: "mock/repo", UPDATE_USE_PROXY: "false",
       IP_CHECK: "off", ADMIN_TOKEN: "", CG_ENV_FILE: "", CG_CONFIG: path.join(TMPBASE, "test-config-secure.yaml"),
       LOG_LEVEL: "error", PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999"
     });
@@ -722,6 +783,16 @@ async function smokeTests(): Promise<void> {
       ok(/^\d+\.\d+\.\d+/.test(String(st2.data.version)), "sys.status 返回后端版本（前端据此比对 GitHub）");
       const st3 = await c.call({ action: "settings" });
       eq(st3.data.version, st2.data.version, "settings 里的版本一致");
+
+      /* 面板动作 update.check：走服务端出口（这里指向 mock），返回最新版本 */
+      const u1 = await c.call({ action: "update.check", body: {} });
+      eq(u1.status, 200, "update.check 动作可用（加密通道内）");
+      eq(u1.data.latest, "9.9.9", "服务端替前端查到了最新版本");
+      eq(u1.data.source.apiBase, mock.url, "用的是配置的 API 基址（镜像源生效）");
+      const u2 = await c.call({ action: "update.check", body: {} });
+      ok(u2.data.cached === true, "第二次命中服务端缓存（6 小时）");
+      const u3 = await c.call({ action: "update.check", body: { force: true } });
+      ok(u3.data.cached === false, "force 绕过服务端缓存");
     }
 
     /* 9) 响应头：面板 HTML 有 CSP 且不缓存，接口有不缓存 + request-id，静态资源 immutable */
