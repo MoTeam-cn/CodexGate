@@ -281,6 +281,16 @@ async function unitTests(): Promise<void> {
         });
       }
 
+      /* 用了 tSrc 却没 import 的文件：模板会渲染失败（之前"需重启的项"整块空白就是这个） */
+      const noImport: string[] = [];
+      for (const f of files) {
+        const text = fs3.readFileSync(f, "utf8");
+        if (!/\btSrc\(/.test(text)) continue;
+        if (/import \{[^}]*\btSrc\b[^}]*\} from/.test(text)) continue;
+        noImport.push(path3.basename(f));
+      }
+      eq(noImport, [], "用了 tSrc 的文件都导入了 tSrc" + (noImport.length ? "：" + noImport.join(" / ") : ""));
+
       const { SRC_EN } = await import("../web/src/i18n/src-en.ts");
       const missing = [...used].filter((s) => SRC_EN[s] === undefined);
       eq(bare, [], "源码里没有绕过 tSrc 的中文字面量" + (bare.length ? "：" + bare.slice(0, 3).join(" / ") : ""));

@@ -479,5 +479,6 @@ export const SRC_EN: Record<string, string> = {
   "，然后重新初始化。": " and start over.",
   "：拉新镜像（": ": pull the new image (",
   " 张可用": " available",
-  "。": "."
+  "。": ".",
+  "界面渲染出错": "Panel render error"
 };

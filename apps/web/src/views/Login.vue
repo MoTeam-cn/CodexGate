@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useI18n } from "@/i18n/index.ts";
+import { useI18n , tSrc } from "@/i18n/index.ts";
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace } from "naive-ui";
 import { onMounted, ref } from "vue";
 import { authApi, forgetPin, getFingerprint, getTicket, setTicket } from "@/api";
