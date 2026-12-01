@@ -827,9 +827,13 @@ async function smokeTests(): Promise<void> {
         ok((asset.headers.get("x-content-type-options") ?? "") === "nosniff", "静态资源也 nosniff");
       }
 
+      /* 根路径：浏览器（Accept: text/html）拿到的是空 body 的裸 404，不泄露面板地址 */
       const notFound = await fetch(base + "/", { headers: { accept: "text/html" } });
-      ok((notFound.headers.get("content-security-policy") ?? "").includes("default-src 'self'"), "手写 404 页也带 CSP");
-      ok((notFound.headers.get("cache-control") ?? "").includes("no-store"), "手写 404 页不缓存（CDN 别存）");
+      eq(notFound.status, 404, "根路径 404（不渲染说明页）");
+      eq(await notFound.text(), "", "根路径不返回任何 HTML 说明（空 body）");
+      ok((notFound.headers.get("content-type") ?? "").includes("text/plain"), "裸 404 用 text/plain，不给浏览器渲染机会");
+      ok((notFound.headers.get("cache-control") ?? "").includes("no-store"), "404 也不缓存（CDN 别存）");
+      ok(!(notFound.headers.get("content-type") ?? "").includes("html"), "不再有 HTML 404 页面");
     }
 
     /* 10) 面板独立路径：根域不提供面板，未知路径不兜底 */

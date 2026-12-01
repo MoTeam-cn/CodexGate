@@ -65,34 +65,31 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
   });
 
   f.setNotFoundHandler((request, reply) => {
+    /*
+     * 未知路径一律 404，并且**什么也不说**：
+     *   - 不渲染 HTML 说明页（会告诉扫描器面板在哪，也显得这个网关很闲）
+     *   - 浏览器拿到的是空 body，让它直接显示自己的 404
+     *   - 只有明确要 JSON 的（/v1 下的客户端、Accept: application/json）才给结构化错误
+     */
+    applyApiHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
+
+    const urlPath = request.url.split("?")[0] ?? "";
     const accept = String(request.headers.accept ?? "");
-    const wantsHtml = accept.includes("text/html") && !accept.includes("application/json");
-    if (wantsHtml) {
-      const panel = ctx.cfg.panelPath + "/";
-      applyHtmlHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
-      reply.code(404).type("text/html; charset=utf-8").send(`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>404 · CodexGate</title>
-<style>
-  :root { color-scheme: dark }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#101014; color:#e6e9f0;
-         font:14px/1.7 system-ui,"Segoe UI",sans-serif }
-  .box { text-align:center; padding:40px }
-  .code { font-size:64px; font-weight:700; letter-spacing:2px;
-          background:linear-gradient(120deg,#63e6be,#4c8dff); -webkit-background-clip:text; color:transparent }
-  a { color:#4c8dff; text-decoration:none }
-  code { background:#1b1d24; padding:2px 6px; border-radius:4px }
-</style></head>
-<body><div class="box">
-  <div class="code">404</div>
-  <p>这个路径不存在：<code>${request.url}</code></p>
-  <p>管理面板在 <a href="${panel}">${panel}</a>；API 是 <code>/v1</code>。</p>
-</div></body></html>`);
+    const wantsJson = urlPath.startsWith("/v1") || accept.includes("application/json");
+
+    if (wantsJson) {
+      reply.code(404).type("application/json; charset=utf-8").send({
+        error: {
+          message: "not found: " + request.method + " " + urlPath,
+          type: "invalid_request_error",
+          code: "not_found",
+          request_id: String(request.id)
+        }
+      });
       return;
     }
-    applyApiHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
-    reply.code(404).type("application/json; charset=utf-8").send({
-      error: { message: "not found: " + request.method + " " + request.url, type: "invalid_request_error", code: "not_found", request_id: String(request.id) }
-    });
+
+    reply.code(404).header("content-type", "text/plain; charset=utf-8").send();
   });
 
   return f;

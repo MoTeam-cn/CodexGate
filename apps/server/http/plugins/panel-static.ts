@@ -79,6 +79,13 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
         return reply.sendFile(rel);
       }
     }
+    /* 浏览器直接访问（Accept: text/html）就给个空 404，别把 JSON 糊到屏幕上；
+       真正缺资源的（JS/CSS/图片）才回结构化错误，方便排查 */
+    const accept = String(request.headers.accept ?? "");
+    if (accept.includes("text/html")) {
+      applyAssetHeaders(reply.raw, isSecureRequest(request.headers, request.protocol));
+      return reply.code(404).header("content-type", "text/plain; charset=utf-8").send();
+    }
     return reply.code(404).type("application/json; charset=utf-8").send({
       error: { message: "面板里没有这个资源：" + request.url, type: "invalid_request_error", code: "not_found" }
     });

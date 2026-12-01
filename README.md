@@ -45,7 +45,7 @@ npm start          # Windows 也可以直接双击 start.cmd
 | `/{panelPath}/api` | 面板接口（加密信封） |
 
 `panelPath` 可配（`PANEL_PATH` 或 config.yaml），面板与接口一起搬走，根域不放面板。
-不存在的路径一律 404，不拿首页兜底。
+NaN
 
 ## 配置
 
