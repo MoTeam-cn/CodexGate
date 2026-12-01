@@ -13,6 +13,7 @@ import { chatToResponses } from "../translate/chat-to-responses.ts";
 import { collectResponseSse } from "../translate/collect.ts";
 import { stripUnsupported } from "../upstream/normalize.ts";
 import { hintFor } from "../selfuse.ts";
+import { isContentDelta } from "../ttft.ts";
 import { translateFrame, responseToChat, newState } from "../translate/responses-to-chat.ts";
 import { ModelAudit, modelVerdict, usageFromResponseBody } from "../audit/model-audit.ts";
 import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
@@ -151,8 +152,14 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     return;
   }
 
+  /* 首字耗时：流式 / 聚合两条路径都记 */
+  let ttftMs: number | null = null;
+  const markFirstContent = () => {
+    if (ttftMs === null) ttftMs = Date.now() - started;
+  };
+
   if (!clientWantsStream) {
-    const collected = await collectResponseSse(upstream.stream, upstream.headers);
+    const collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent);
     const parsed = collected.response;
     if (!parsed) {
       sendError(res, { status: 502, code: "invalid_upstream_response", type: "server_error", requestId: reqId, message: "上游没有返回完整响应：" + (collected.error ?? "未知") });
@@ -165,7 +172,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     insertRequestLog(db, {
       reqId, ts: nowSec(), protocol: "chat", model, sentModel: model, responseModel: audit.model(), modelAudit: verdict,
       accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
-      status: 200, outcome: "ok", latencyMs: Date.now() - started, usage,
+      status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage,
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"])
     });
     if (key) addKeyUsage(db, key.id, usage, today());
@@ -182,6 +189,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   let finished = false;
 
   upstream.stream.on("data", (raw: Buffer) => {
+    if (ttftMs === null && isContentDelta(raw.toString("utf8"))) markFirstContent();
     buf += raw.toString("utf8");
     let idx = buf.indexOf("\n\n");
     while (idx >= 0) {
@@ -215,7 +223,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
       reqId, ts: nowSec(), protocol: "chat", model, sentModel: model,
       responseModel: audit.model(), modelAudit: modelVerdict(model, audit.model()),
       accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
-      status: 200, outcome: "ok", latencyMs: Date.now() - started, usage,
+      status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage,
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"])
     });
     if (key) addKeyUsage(db, key.id, usage, today());

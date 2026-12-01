@@ -33,15 +33,15 @@ function insertRequestLogUnsafe(db: Db, row: Partial<RequestLogRow> & { reqId: s
     `INSERT INTO request_logs (req_id, ts, protocol, model, sent_model, response_model, model_audit, engine_ok, account_id, key_id,
       session_id, thread_id, status, outcome, error_code, latency_ms, input_tokens, cached_input_tokens, cache_write_tokens,
       output_tokens, reasoning_tokens, total_tokens, reasoning_stripped, client_ip, user_agent, detail,
-      service_tier, reasoning_effort, prompt_fingerprint)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      service_tier, reasoning_effort, prompt_fingerprint, ttft_ms)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     row.reqId, row.ts, row.protocol ?? "", row.model ?? "", row.sentModel ?? "", row.responseModel ?? "",
     row.modelAudit ?? "unknown", row.engineOk === null || row.engineOk === undefined ? null : (row.engineOk ? 1 : 0),
     row.accountId ?? null, row.keyId ?? null, row.sessionId ?? "", row.threadId ?? "",
     row.status ?? 0, row.outcome ?? "", row.errorCode ?? "", row.latencyMs ?? 0,
     u.inputTokens, u.cachedInputTokens, u.cacheWriteInputTokens, u.outputTokens, u.reasoningTokens, u.totalTokens,
     row.reasoningStripped ?? 0, row.clientIp ?? "", row.userAgent ?? "", (row.detail ?? "").slice(0, 2000),
-    row.serviceTier ?? "", row.reasoningEffort ?? "", row.promptFingerprint ?? "");
+    row.serviceTier ?? "", row.reasoningEffort ?? "", row.promptFingerprint ?? "", row.ttftMs ?? null);
 }
 
 /** 这个 reqId 是否已经写过日志（兜底判定用） */
@@ -69,7 +69,8 @@ export function queryRequestLogs(db: Db, q: LogQuery): any[] {
         input_tokens AS inputTokens, cached_input_tokens AS cachedInputTokens, cache_write_tokens AS cacheWriteTokens,
         output_tokens AS outputTokens, reasoning_tokens AS reasoningTokens, total_tokens AS totalTokens,
         reasoning_stripped AS reasoningStripped, client_ip AS clientIp, user_agent AS userAgent, detail,
-        service_tier AS serviceTier, reasoning_effort AS reasoningEffort, prompt_fingerprint AS promptFingerprint
+        service_tier AS serviceTier, reasoning_effort AS reasoningEffort, prompt_fingerprint AS promptFingerprint,
+        ttft_ms AS ttftMs
       FROM request_logs WHERE ${where.join(" AND ")} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`, ...args);
 }
 

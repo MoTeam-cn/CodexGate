@@ -91,19 +91,40 @@ export class ModelAudit {
   }
 }
 
-/** 从非流式响应体里抽 usage（六维） */
+/**
+ * 从响应体里抽 usage（六维）。
+ *
+ * 口径说明（对齐 sub2api / codex 的字段命名，三种协议都吃）：
+ *   Responses API : usage.input_tokens + input_tokens_details.cached_tokens / reasoning_tokens
+ *   Chat Completions: usage.prompt_tokens + prompt_tokens_details.cached_tokens
+ *   Anthropic 风格 : cache_read_input_tokens / cache_creation_input_tokens
+ * 其中 `inputTokens` 是上游自报的输入总量（Responses 口径已含缓存命中的部分），
+ * cached / cacheWrite 是它的**子集**，所以展示时是"输入（其中缓存）"而不是相加。
+ */
 export function usageFromResponseBody(body: any): {
   inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number;
   outputTokens: number; reasoningTokens: number; totalTokens: number;
 } {
-  const u = body?.usage ?? body?.response?.usage ?? {};
-  const ids = u.input_tokens_details ?? {};
-  const ods = u.output_tokens_details ?? {};
-  const inputTokens = Number(u.input_tokens ?? 0) || 0;
-  const cachedInputTokens = Number(ids.cached_tokens ?? 0) || 0;
-  const cacheWriteInputTokens = Number(ids.cache_write_tokens ?? 0) || 0;
-  const outputTokens = Number(u.output_tokens ?? 0) || 0;
-  const reasoningTokens = Number(ods.reasoning_tokens ?? 0) || 0;
-  const totalTokens = Number(u.total_tokens ?? inputTokens + outputTokens) || 0;
+  const u = body?.usage ?? body?.response?.usage ?? body?.data?.usage ?? {};
+  const ids = u.input_tokens_details ?? u.prompt_tokens_details ?? {};
+  const ods = u.output_tokens_details ?? u.completion_tokens_details ?? {};
+  const num = (...vs: any[]) => {
+    for (const v of vs) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return 0;
+  };
+
+  const cachedInputTokens = num(ids.cached_tokens, u.cached_input_tokens, u.cache_read_input_tokens);
+  const cacheWriteInputTokens = num(ids.cache_write_tokens, u.cache_creation_input_tokens);
+  /* Anthropic 口径把缓存读/写单列，输入总量要加回去 */
+  const freeInput = num(u.input_tokens, u.prompt_tokens);
+  const inputTokens = u.cache_read_input_tokens !== undefined || u.cache_creation_input_tokens !== undefined
+    ? freeInput + cachedInputTokens + cacheWriteInputTokens
+    : freeInput;
+  const outputTokens = num(u.output_tokens, u.completion_tokens);
+  const reasoningTokens = num(ods.reasoning_tokens, u.reasoning_tokens);
+  const totalTokens = num(u.total_tokens) || inputTokens + outputTokens;
   return { inputTokens, cachedInputTokens, cacheWriteInputTokens, outputTokens, reasoningTokens, totalTokens };
 }

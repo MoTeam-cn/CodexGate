@@ -480,5 +480,19 @@ export const SRC_EN: Record<string, string> = {
   "：拉新镜像（": ": pull the new image (",
   " 张可用": " available",
   "。": ".",
-  "界面渲染出错": "Panel render error"
+  "界面渲染出错": "Panel render error",
+  "耗时拆解": "Latency breakdown",
+  "首字": "first token",
+  "生成阶段": "generation",
+  "出字速度": "output speed",
+  "速度": "speed",
+  "输入总量": "input total",
+  "其中缓存命中": "of which cached",
+  "缓存写入": "cache write",
+  "输出总量": "output total",
+  "其中推理": "of which reasoning",
+  "口径": "basis",
+  "上游自报；输入已含缓存命中": "as reported upstream; input already includes cache hits",
+  " · 账号 #": " · account #",
+  "缓存命中率": "cache hit rate"
 };

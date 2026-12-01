@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS request_logs (
   outcome TEXT NOT NULL DEFAULT '',
   error_code TEXT NOT NULL DEFAULT '',
   latency_ms INTEGER NOT NULL DEFAULT 0,
+  ttft_ms INTEGER,
   input_tokens INTEGER NOT NULL DEFAULT 0,
   cached_input_tokens INTEGER NOT NULL DEFAULT 0,
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
@@ -175,6 +176,7 @@ export function openDb(dataDir: string): Db {
   ensureColumn(raw, "accounts", "protocols", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(raw, "api_keys", "protocols", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(raw, "accounts", "user_id", "TEXT");
+  ensureColumn(raw, "request_logs", "ttft_ms", "INTEGER");
   /* 一条请求一行日志：靠 req_id 去重（见 logs.ts 的先删后插） */
   raw.exec("CREATE INDEX IF NOT EXISTS idx_request_logs_req ON request_logs(req_id)");
   /* 旧版本每个请求都会多写一条 error_code=unlogged 的占位行（已修），这里清掉历史噪音 */

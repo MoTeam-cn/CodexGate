@@ -1,5 +1,6 @@
 import { tSrc } from "./i18n/index.ts";
 import { netBegin, netEnd } from "@/composables/useNetActivity.ts";
+import { locale } from "@/i18n/index.ts";
 import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getBackend, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "@/crypto/channel.ts";
 
 /**
@@ -287,6 +288,8 @@ export interface LogRow {
   outcome: string;
   errorCode: string;
   latencyMs: number;
+  /** 首字耗时（毫秒）；非流式或没测到就是 null */
+  ttftMs: number | null;
   inputTokens: number;
   cachedInputTokens: number;
   cacheWriteTokens: number;
@@ -304,7 +307,9 @@ export interface LogRow {
 
 export function fmtTime(sec: number | null | undefined): string {
   if (!sec) return "-";
-  return new Date(sec * 1000).toLocaleString("zh-CN", { hour12: false });
+  /* 时间格式也跟着语言走 */
+  const tag = locale.value === "zh" ? "zh-CN" : "en-US";
+  return new Date(sec * 1000).toLocaleString(tag, { hour12: false });
 }
 
 export function pct(v: number | null | undefined): string {

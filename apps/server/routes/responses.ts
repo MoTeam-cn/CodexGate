@@ -20,6 +20,7 @@ import { relayTurnState } from "../pool/turn-state.ts";
 import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "../translate/reasoning.ts";
 import { collectResponseSse } from "../translate/collect.ts";
 import { hintFor } from "../selfuse.ts";
+import { isContentDelta } from "../ttft.ts";
 import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
 import { today } from "../store/keys.ts";
 import { getAccount } from "../store/accounts.ts";
@@ -259,8 +260,14 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
      * 客户端要的是 JSON（stream 未设或 false）：
      * 我们已经按 stream=true 发的上游，这里把 SSE 聚合成一份完整的 response 对象返回。
      */
+    /* 首字耗时：流式/聚合两条路径都要记 */
+    let ttftMs: number | null = null;
+    const markFirstContent = () => {
+      if (ttftMs === null) ttftMs = Date.now() - started;
+    };
+
     if (!clientWantsStream) {
-      const collected = await collectResponseSse(upstream.stream, upstream.headers);
+      const collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent);
       const finalResponse = collected.response;
       if (!finalResponse) {
         insertRequestLog(db, {
@@ -281,7 +288,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
         reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
         responseModel: audit.model(), modelAudit: verdict,
         accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
-        status: 200, outcome: "ok", latencyMs: Date.now() - started, usage, reasoningStripped: stripped,
+        status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage, reasoningStripped: stripped,
         clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
         serviceTier: audit.serviceTier(), reasoningEffort: requestedEffort, promptFingerprint: fingerprint,
         detail: "aggregated events=" + collected.events + (normalized.changed.length ? " norm:" + normalized.changed.join(",") : "") +
@@ -334,7 +341,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
         responseModel: audit.model(), modelAudit: verdict,
         engineOk: engine === "engine_ok" ? true : engine === "engine_missing" ? false : null,
         accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
-        status: 200, outcome, latencyMs: Date.now() - started, usage, reasoningStripped: stripped,
+        status: 200, outcome, latencyMs: Date.now() - started, ttftMs, usage, reasoningStripped: stripped,
         clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
         serviceTier: observedTier, reasoningEffort: requestedEffort, promptFingerprint: fingerprint,
         detail: [
@@ -351,6 +358,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     };
 
     decoded.on("data", (chunk: Buffer) => {
+      if (ttftMs === null && isContentDelta(chunk.toString("utf8"))) markFirstContent();
       tap.push(chunk);
       extractUsageFromChunk(chunk, usage);
       if (!res.write(chunk)) (decoded as any).pause?.();

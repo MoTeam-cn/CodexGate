@@ -196,6 +196,8 @@ export interface RequestLogRow {
   outcome: string;
   errorCode: string;
   latencyMs: number;
+  /** 首字耗时（毫秒）：请求开始 → 第一个内容增量；非流式拿不到就是 null */
+  ttftMs?: number | null;
   usage: TokenUsage;
   reasoningStripped: number;
   clientIp: string;

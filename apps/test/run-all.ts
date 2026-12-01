@@ -675,6 +675,44 @@ async function unitTests(): Promise<void> {
     eq(svc.limitFor("gpt-6-astra", 1), 0, "账号 1 没有这个模型 → 0");
     ok(!Object.prototype.hasOwnProperty.call(loadConfig({}), "defaultModel"), "配置里已经没有默认模型这一项");
     db2.raw.close();
+  console.log("\n[unit] 日志统计（时长 / 首字 / 速度 / token 口径）");
+  {
+    const { fmtDuration, fmtSpeed } = await import("../web/src/format.ts");
+    eq(fmtDuration(0), "—", "0 当成没测到");
+    eq(fmtDuration(null), "—", "null 给破折号");
+    eq(fmtDuration(820), "820ms", "不到 1 秒用毫秒");
+    eq(fmtDuration(3240), "3.24s", "1~10 秒给两位小数");
+    eq(fmtDuration(15006), "15.0s", "10 秒以上给一位小数");
+    eq(fmtDuration(108693), "1m 49s", "六位数毫秒不再撑爆列宽");
+    eq(fmtDuration(3600000), "1h 0m", "超过一小时用时分");
+
+    /* 速度：分母是「总耗时 − 首字」，思考时间不算吐字 */
+    eq(fmtSpeed(0, 1000, 200), "—", "没有输出就没有速度");
+    eq(fmtSpeed(100, 5000, 1000), "25.0 tok/s", "100 token / 4 秒 = 25 tok/s");
+    eq(fmtSpeed(100, 5000, 5000), "—", "首字等于总耗时（没有生成阶段）给破折号");
+    eq(fmtSpeed(2000, 21000, 1000), "100 tok/s", "大于 100 时不带小数");
+
+    /* token 口径：三种协议的字段名都要认 */
+    const { usageFromResponseBody } = await import("../server/audit/model-audit.ts");
+    const resp = usageFromResponseBody({ usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 1024, cache_write_tokens: 64 }, output_tokens: 300, output_tokens_details: { reasoning_tokens: 128 }, total_tokens: 1500 } });
+    eq(resp.inputTokens, 1200, "Responses：input_tokens 直取（已含缓存）");
+    eq(resp.cachedInputTokens, 1024, "Responses：cached_tokens 是子集");
+    eq(resp.cacheWriteInputTokens, 64, "Responses：cache_write_tokens");
+    eq(resp.reasoningTokens, 128, "Responses：reasoning_tokens");
+    eq(resp.totalTokens, 1500, "Responses：total_tokens 直取");
+
+    const chatStyle = usageFromResponseBody({ usage: { prompt_tokens: 800, prompt_tokens_details: { cached_tokens: 512 }, completion_tokens: 200, total_tokens: 1000 } });
+    eq(chatStyle.inputTokens, 800, "Chat：prompt_tokens 当输入");
+    eq(chatStyle.cachedInputTokens, 512, "Chat：prompt_tokens_details.cached_tokens");
+    eq(chatStyle.outputTokens, 200, "Chat：completion_tokens 当输出");
+
+    const anthropicStyle = usageFromResponseBody({ usage: { input_tokens: 100, cache_read_input_tokens: 900, cache_creation_input_tokens: 50, output_tokens: 40 } });
+    eq(anthropicStyle.inputTokens, 1050, "Anthropic 口径：输入 = 未缓存 + 缓存读 + 缓存写");
+    eq(anthropicStyle.cachedInputTokens, 900, "Anthropic 口径：cache_read 当缓存命中");
+    eq(anthropicStyle.cacheWriteInputTokens, 50, "Anthropic 口径：cache_creation 当缓存写入");
+    eq(anthropicStyle.totalTokens, 1090, "没有 total 时自己加");
+  }
+
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
@@ -1578,6 +1616,9 @@ async function smokeTests(): Promise<void> {
   if (unlogged.length) console.log("  [debug] unlogged 行：" + unlogged.map((x: any) => x.protocol + "/" + x.status + "/" + x.reqId + "/" + String(x.detail).slice(0, 60)).join(" | "));
   eq(unlogged.length, 0, "没有残留的 unlogged 占位日志");
   ok(finalLogs.filter((x: any) => x.totalTokens > 0).length >= 1, "真实日志（带 token 用量）确实落库了");
+  const withTtft = finalLogs.filter((x: any) => typeof x.ttftMs === "number" && x.ttftMs > 0);
+  ok(withTtft.length >= 1, "首字耗时落库（TTFT > 0）");
+  ok(withTtft.every((x: any) => x.ttftMs <= x.latencyMs), "首字耗时不会大于总耗时");
 
   await app.close();
   await mock.close();

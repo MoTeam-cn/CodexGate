@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { decodeStream, readDecoded } from "../upstream/decode.ts";
+import { isContentDelta } from "../ttft.ts";
 
 /**
  * 把 Responses 的 SSE 流聚合成一份完整响应。
@@ -89,8 +90,24 @@ export function buildResponseFromEvents(events: Array<{ event: string; data: any
 }
 
 /** 读完整个 SSE 流并聚合（调用方负责处理错误/socket 生命周期） */
-export async function collectResponseSse(stream: IncomingMessage, headers: Record<string, any>, maxBytes = 32 * 1024 * 1024): Promise<CollectedResponse> {
+export async function collectResponseSse(
+  stream: IncomingMessage,
+  headers: Record<string, any>,
+  maxBytes = 32 * 1024 * 1024,
+  /** 第一个"内容增量"到达时回调一次（给 TTFT 计时用；聚合模式本身不往客户端吐字） */
+  onFirstContent?: () => void
+): Promise<CollectedResponse> {
   const decoded = decodeStream(stream, headers as any);
+  if (onFirstContent) {
+    let fired = false;
+    decoded.on("data", (chunk: Buffer) => {
+      if (fired) return;
+      if (isContentDelta(chunk.toString("utf8"))) {
+        fired = true;
+        onFirstContent();
+      }
+    });
+  }
   const buf = await readDecoded(decoded, headers as any, maxBytes);
   const events: Array<{ event: string; data: any }> = [];
   parseFrames(buf.toString("utf8"), events);

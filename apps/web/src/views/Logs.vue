@@ -11,6 +11,7 @@ import { auditOf } from "@/labels";
 import AuditTag from "@/components/AuditTag.vue";
 import { callQuery, fmtTime, type LogRow } from "@/api";
 import { outcomeOf, protocolOf } from "@/labels";
+import { fmtDuration, fmtSpeed } from "@/format.ts";
 import { useIsMobile } from "@/useMedia";
 import { errText, toast } from "@/ui";
 
@@ -81,18 +82,48 @@ const columns: DataTableColumns<LogRow> = [
   { title: tSrc("账号"), key: "accountId", width: 68, render: (r) => (r.accountId ?? "-") },
   { title: tSrc("状态"), key: "status", width: 72, render: (r) => h(NTag, { size: "small", bordered: false, type: r.status === 200 ? "success" : "warning" }, { default: () => String(r.status) }) },
   { title: tSrc("结果"), key: "outcome", width: 112, render: (r) => outcomeOf(r.outcome) },
-  { title: tSrc("耗时"), key: "latencyMs", width: 78, render: (r) => r.latencyMs + "ms" },
   {
-    title: tSrc("输入/缓存/输出"), key: "tokens", width: 134,
+    title: tSrc("耗时"), key: "latencyMs", width: 88,
     render: (r) => tip(
-      () => h("span", { class: "mono" }, r.inputTokens + " / " + r.cachedInputTokens + " / " + r.outputTokens),
+      () => h("span", { class: "mono", style: "white-space:nowrap" }, fmtDuration(r.latencyMs)),
+      () =>
+        tipPanel({
+          title: tSrc("耗时拆解"),
+          rows: [
+            { label: tSrc("总耗时"), value: fmtDuration(r.latencyMs), strong: true },
+            { label: tSrc("首字"), value: fmtDuration(r.ttftMs), strong: false },
+            {
+              label: tSrc("生成阶段"),
+              value: fmtDuration(r.ttftMs ? r.latencyMs - r.ttftMs : null),
+              dim: true
+            },
+            { label: tSrc("出字速度"), value: fmtSpeed(r.outputTokens, r.latencyMs, r.ttftMs), dim: true }
+          ]
+        })
+    )
+  },
+  { title: tSrc("首字"), key: "ttftMs", width: 84, render: (r) => h("span", { class: "mono", style: "white-space:nowrap" + (r.ttftMs ? "" : ";opacity:.5") }, fmtDuration(r.ttftMs)) },
+  { title: tSrc("速度"), key: "speed", width: 92, render: (r) => h("span", { class: "mono", style: "white-space:nowrap" }, fmtSpeed(r.outputTokens, r.latencyMs, r.ttftMs)) },
+  {
+    title: tSrc("输入/缓存/输出"), key: "tokens", width: 142,
+    render: (r) => tip(
+      () => h("span", { class: "mono", style: "white-space:nowrap" }, r.inputTokens + " / " + r.cachedInputTokens + " / " + r.outputTokens),
       () =>
         tipPanel({
           title: tSrc("token 用量"),
           rows: [
-            { label: tSrc("输入"), value: String(r.inputTokens), strong: true },
-            { label: tSrc("缓存"), value: String(r.cachedInputTokens), dim: true },
-            { label: tSrc("输出"), value: String(r.outputTokens), strong: true }
+            { label: tSrc("输入总量"), value: String(r.inputTokens), strong: true },
+            { label: tSrc("其中缓存命中"), value: String(r.cachedInputTokens), dim: true },
+            {
+              label: tSrc("缓存命中率"),
+              value: r.inputTokens > 0 ? Math.round((r.cachedInputTokens / r.inputTokens) * 100) + "%" : "—",
+              dim: true
+            },
+            { label: tSrc("缓存写入"), value: String(r.cacheWriteTokens), dim: true },
+            { label: tSrc("输出总量"), value: String(r.outputTokens), strong: true },
+            { label: tSrc("其中推理"), value: String(r.reasoningTokens), dim: true },
+            { label: tSrc("合计"), value: String(r.totalTokens), strong: true },
+            { label: tSrc("口径"), value: tSrc("上游自报；输入已含缓存命中"), dim: true }
           ]
         })
     )
@@ -176,7 +207,7 @@ onMounted(load);
           <div v-if="r.responseModel && r.responseModel !== r.sentModel" class="mono" style="font-size: 11px; color: #8b93a7">
             ↳ {{ r.responseModel }}
           </div>
-          <div class="dim mono" style="font-size: 11px; margin-top: 4px">{{ tSrc("输入") }}{{ r.inputTokens }}{{ tSrc("/ 缓存") }}{{ r.cachedInputTokens }}{{ tSrc("/ 输出") }}{{ r.outputTokens }} · {{ r.latencyMs }}{{ tSrc("ms · 账号 #") }}{{ r.accountId ?? "-" }}
+          <div class="dim mono" style="font-size: 11px; margin-top: 4px">{{ tSrc("输入") }}{{ r.inputTokens }}{{ tSrc("/ 缓存") }}{{ r.cachedInputTokens }}{{ tSrc("/ 输出") }}{{ r.outputTokens }} · {{ fmtDuration(r.latencyMs) }}<span v-if="r.ttftMs"> · {{ tSrc("首字") }}{{ fmtDuration(r.ttftMs) }}</span> · {{ fmtSpeed(r.outputTokens, r.latencyMs, r.ttftMs) }}{{ tSrc(" · 账号 #") }}{{ r.accountId ?? "-" }}
             <span v-if="r.serviceTier"> · {{ r.serviceTier }}</span>
           </div>
           <div v-if="r.detail" class="dim mono" style="font-size: 11px; margin-top: 2px">{{ r.detail.slice(0, 90) }}</div>
