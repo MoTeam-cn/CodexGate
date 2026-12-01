@@ -1,4 +1,5 @@
 /* 样式入口：按职责拆分，方便单文件维护 */
+@import "./assets/fonts/noto-sc.css";
 @import "./styles/fonts.css";
 @import "./styles/base.css";
 @import "./styles/scrollbar.css";
