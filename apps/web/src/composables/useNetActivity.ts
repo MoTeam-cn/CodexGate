@@ -1,3 +1,4 @@
+import { tSrc } from "../i18n/index.ts";
 import { computed, ref } from "vue";
 
 /**
@@ -38,7 +39,7 @@ export function netEnd(): void {
   hideTimer = setTimeout(() => { progress.value = 0; hideTimer = null; }, 320);
 }
 
-/** 视图切换等瞬时动作：给一个短促的脉冲，让用户知道"在动" */
+/** 视图切换等瞬时动作：给一个短促的脉冲，让用户知道在动 */
 export function netPulse(): void {
   netBegin();
   setTimeout(netEnd, 220);
@@ -49,6 +50,6 @@ export function useNetActivity() {
     pending,
     progress,
     active: computed(() => pending.value > 0),
-    label: computed(() => (pending.value > 0 ? "请求中 " + pending.value : "空闲"))
+    label: computed(() => (pending.value > 0 ? tSrc("请求中 ") + pending.value : tSrc("空闲")))
   };
 }

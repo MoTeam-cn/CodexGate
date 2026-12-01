@@ -2,7 +2,7 @@
 import { NButton, NDropdown, NMenu, NSpin, NTag, NTooltip } from "naive-ui";
 import UpdateBadge from "./UpdateBadge.vue";
 import { useNetActivity } from "@/composables/useNetActivity";
-import { useI18n } from "@/i18n/index.ts";
+import { useI18n, tSrc } from "@/i18n/index.ts";
 
 /** 顶部栏：sticky 置顶，滚动不会带着跑；右上角带全局加载状态 */
 const props = defineProps<{
@@ -54,7 +54,7 @@ const langOptions = locales.map((l) => ({ label: l.label, key: l.value }));
       <n-tooltip placement="bottom">
         <template #trigger>
           <n-dropdown trigger="click" :options="langOptions" @select="(k: any) => setLocale(k)">
-            <n-button size="tiny" quaternary>{{ locale === "zh" ? "中文" : "EN" }}</n-button>
+            <n-button size="tiny" quaternary>{{ locale === "zh" ? tSrc("中文") : "EN" }}</n-button>
           </n-dropdown>
         </template>
         {{ t("nav.language") }}

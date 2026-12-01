@@ -1,10 +1,11 @@
+import { tSrc } from "../i18n/index.ts";
 import { computed, ref } from "vue";
 import { models as modelsApi, type AccountRow, type ModelInfo, type ProbeRow } from "@/api.ts";
 import { useBusy } from "@/busy.ts";
 import { errText, toast } from "@/ui.ts";
 
 /**
- * "模型与探活"弹窗的状态机：模型列表来自该账号实时拉取，
+ * 模型与探活弹窗的状态机：模型列表来自该账号实时拉取，
  * 每个模型独立加载态（probe:<account>:<model>），互不影响。
  */
 export function useProbe(onRefresh: () => Promise<void> | void) {
@@ -65,7 +66,7 @@ export function useProbe(onRefresh: () => Promise<void> | void) {
           source.value = r.models.source;
           tookMs.value = r.tookMs ?? 0;
           if (!r.ok) toast.warn(r.message);
-          else if ((r.tookMs ?? 0) > 3000) toast.info("上游 /models 用了 " + ((r.tookMs ?? 0) / 1000).toFixed(1) + " 秒（代理或上游慢）");
+          else if ((r.tookMs ?? 0) > 3000) toast.info(tSrc("上游 /models 用了 ") + ((r.tookMs ?? 0) / 1000).toFixed(1) + tSrc(" 秒（代理或上游慢）"));
         } else {
           const r = await modelsApi.list(acc.id);
           models.value = r.models;
@@ -73,7 +74,7 @@ export function useProbe(onRefresh: () => Promise<void> | void) {
           source.value = r.source;
         }
         if (!models.value.length) {
-          toast.warn("这个账号还没拉到模型列表，点『刷新模型』从上游取一次");
+          toast.warn(tSrc("这个账号还没拉到模型列表，点『刷新模型』从上游取一次"));
           return;
         }
         if (!models.value.some((m) => m.slug === selected.value)) {
@@ -101,13 +102,13 @@ export function useProbe(onRefresh: () => Promise<void> | void) {
     const acc = account.value;
     if (!acc) return;
     const target = slug ?? selected.value;
-    if (!target) { toast.warn("先选一个模型"); return; }
+    if (!target) { toast.warn(tSrc("先选一个模型")); return; }
     selected.value = target;
     await busy.run("probe:" + acc.id + ":" + target, async () => {
       try {
         const r = await modelsApi.probe(acc.id, target);
         result.value = r;
-        if (r.ok) toast.success(target + " 通过，" + r.latencyMs + " 毫秒" + (r.degraded ? "（偏慢）" : ""));
+        if (r.ok) toast.success(target + tSrc(" 通过，") + r.latencyMs + tSrc(" 毫秒") + (r.degraded ? tSrc("（偏慢）") : ""));
         else toast.error(r.message);
         await onRefresh();
       } catch (e) {

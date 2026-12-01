@@ -12,7 +12,7 @@ import Setup from "@/views/Setup.vue";
 import { authApi, call, dropChannel, ensureChannel, setTicket } from "@/api";
 import { checkForUpdate } from "@/composables/useUpdateCheck.ts";
 import { useHashRoute } from "@/composables/useHashRoute.ts";
-import { useI18n } from "@/i18n/index.ts";
+import { useI18n, tSrc } from "@/i18n/index.ts";
 import { dateEnUS, enUS } from "naive-ui";
 import { netPulse } from "@/composables/useNetActivity.ts";
 import { useIsMobile } from "@/useMedia";
@@ -122,7 +122,7 @@ function go(key: string): void {
 
 onMounted(() => { void boot(); });
 
-/* 让设置页里"退出登录"能回到登录态 */
+/* 让设置页里退出登录能回到登录态 */
 defineExpose({ logout });
 window.addEventListener("cgw:logout", () => void logout());
 window.addEventListener("cgw:forbidden", (e: Event) => {

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { NAlert, NRadio, NRadioGroup, NSpace, NSwitch } from "naive-ui";
-import { useI18n } from "@/i18n/index.ts";
+import { useI18n, tSrc } from "@/i18n/index.ts";
 
 /**
  * 常用 · 兼容性：非流式请求怎么办。
- * 上游（codex backend）只做流式，这里决定"客户端没带 stream:true 时"网关的态度。
+ * 上游（codex backend）只做流式，这里决定客户端没带 stream:true 时网关的态度。
  */
 defineProps<{ hot: Record<string, any>; onTouch: (k: string) => void }>();
 const { t } = useI18n();

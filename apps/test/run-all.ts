@@ -221,6 +221,45 @@ async function unitTests(): Promise<void> {
     eq(zhKeys.filter((k) => !enKeys.includes(k)), [], "英文词典没有漏键");
     eq(enKeys.filter((k) => !zhKeys.includes(k)), [], "英文词典没有多余键（改了中文记得同步）");
     ok(zhKeys.length > 200, "词条数量 " + zhKeys.length + " 条");
+    /* ---- 源码里的中文必须全部经过 tSrc（否则切英文时还是中文） ---- */
+    {
+      const fs3 = await import("node:fs");
+      const path3 = await import("node:path");
+      const root = path3.resolve(path3.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "web", "src");
+      const files: string[] = [];
+      const walk3 = (d: string) => {
+        for (const e of fs3.readdirSync(d, { withFileTypes: true })) {
+          const p = path3.join(d, e.name);
+          if (e.isDirectory()) { if (!/^(i18n|assets)$/.test(e.name)) walk3(p); }
+          else if (/\.(vue|ts)$/.test(e.name)) files.push(p);
+        }
+      };
+      walk3(root);
+
+      const cjkRe = /[\u4e00-\u9fa5]/;
+      const used = new Set<string>();
+      const bare: string[] = [];
+      for (const f of files) {
+        const lines = fs3.readFileSync(f, "utf8").split("\n");
+        lines.forEach((line, idx) => {
+          /* 注释行不算 */
+          if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+          for (const m of line.matchAll(/tSrc\((["'])((?:(?!\1)[^\\])*)\1\)/g)) used.add(m[2]);
+          /* 剩下的裸中文字符串字面量就是漏网之鱼 */
+          const stripped = line.replace(/tSrc\((["'])((?:(?!\1)[^\\])*)\1\)/g, "");
+          for (const m of stripped.matchAll(/(["'])((?:(?!\1)[^\\\n])*)\1/g)) {
+            if (cjkRe.test(m[2])) bare.push(path3.basename(f) + ":" + (idx + 1) + " " + m[2].slice(0, 24));
+          }
+        });
+      }
+
+      const { SRC_EN } = await import("../web/src/i18n/src-en.ts");
+      const missing = [...used].filter((s) => SRC_EN[s] === undefined);
+      eq(bare, [], "源码里没有绕过 tSrc 的中文字面量" + (bare.length ? "：" + bare.slice(0, 3).join(" / ") : ""));
+      eq(missing, [], "tSrc 的文案都有英文译文" + (missing.length ? "：" + missing.slice(0, 3).join(" / ") : ""));
+      ok(used.size > 250, "按原文翻译的文案数 " + used.size + " 条");
+    }
+
 
     i18n.setLocale("zh");
     eq(i18n.t("nav.accounts"), zh["nav.accounts"], "中文取词正确");
@@ -702,6 +741,26 @@ async function unitTests(): Promise<void> {
     eq(other, null, "同工作区的另一个用户 → 不算重复（这就是第二个账号加不进去的根因）");
     const a2 = createAccount(db, { name: "乙", email: "b@x.com", accountId: "acct_shared", userId: "user_b", authMode: "oauth", accessToken: "t2", refreshToken: "r2" });
     ok(a2.id !== a1.id, "两个账号真的都在库里（id 不同）");
+  console.log("\n[unit] 请求日志去重（一个 req_id 只留一行）");
+  {
+    const fs4 = await import("node:fs");
+    const path4 = await import("node:path");
+    const { openDb } = await import("../server/store/db.ts");
+    const { insertRequestLog, queryRequestLogs, hasLogFor } = await import("../server/store/logs.ts");
+    const dir = path4.join(TMPBASE, "logdedupe-" + Date.now());
+    fs4.mkdirSync(dir, { recursive: true });
+    const db = openDb(dir);
+
+    insertRequestLog(db, { reqId: "req_x", ts: 1000, protocol: "responses", model: "a", status: 200, outcome: "ok", errorCode: "unlogged" });
+    ok(hasLogFor(db, "req_x"), "兜底占位日志写进去了");
+    insertRequestLog(db, { reqId: "req_x", ts: 1001, protocol: "responses", model: "gpt-5.1-codex", status: 200, outcome: "ok", latencyMs: 42 });
+    const rows = queryRequestLogs(db, { limit: 10 });
+    eq(rows.length, 1, "同一个 req_id 只留一行（后写的覆盖占位）");
+    eq(rows[0].model, "gpt-5.1-codex", "留下的是路由写的完整日志，不是占位");
+    eq(rows[0].latencyMs, 42, "耗时等字段是真实值");
+    db.raw.close();
+  }
+
     db.raw.close();
   }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tSrc } from "../i18n/index.ts";
 import { tableScrollX } from "@/table.ts";
 import { h, onMounted, ref } from "vue";
 import { NAlert, NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, type DataTableColumns } from "naive-ui";
@@ -26,12 +27,12 @@ async function load() {
 }
 
 const columns: DataTableColumns<BindingRow> = [
-  { title: "会话键", key: "sessionKey", minWidth: 240, render: (r) => h("span", { class: "mono" }, r.sessionKey.slice(0, 56)) },
-  { title: "类型", key: "kind", width: 110, render: (r) => bindingKindOf(r.kind) },
-  { title: "账号", key: "accountId", width: 78 },
-  { title: "创建", key: "createdAt", width: 160, render: (r) => fmtTime(r.createdAt) },
-  { title: "过期", key: "expiresAt", width: 160, render: (r) => fmtTime(r.expiresAt) },
-  { title: "来源", key: "reason", width: 110, render: (r) => (r.reason === "pick" ? "调度分配" : r.reason === "reuse" ? "复用" : r.reason === "turn_state" ? "轮次状态" : r.reason) }
+  { title: tSrc("会话键"), key: "sessionKey", minWidth: 240, render: (r) => h("span", { class: "mono" }, r.sessionKey.slice(0, 56)) },
+  { title: tSrc("类型"), key: "kind", width: 110, render: (r) => bindingKindOf(r.kind) },
+  { title: tSrc("账号"), key: "accountId", width: 78 },
+  { title: tSrc("创建"), key: "createdAt", width: 160, render: (r) => fmtTime(r.createdAt) },
+  { title: tSrc("过期"), key: "expiresAt", width: 160, render: (r) => fmtTime(r.expiresAt) },
+  { title: tSrc("来源"), key: "reason", width: 110, render: (r) => (r.reason === "pick" ? tSrc("调度分配") : r.reason === "reuse" ? tSrc("复用") : r.reason === "turn_state" ? tSrc("轮次状态") : r.reason) }
 ];
 const scrollX = tableScrollX(columns as any);
 
@@ -48,14 +49,14 @@ onMounted(load);
         「剔除历史」模式才允许换号并丢弃历史思考链。
       </n-alert>
       <n-space style="margin-top: 10px">
-        <n-button size="small" :loading="loading" @click="load">刷新</n-button>
+        <n-button size="small" :loading="loading" @click="load">{{ tSrc('刷新') }}</n-button>
         <span class="dim" style="font-size: 12px">共 {{ rows.length }} 条</span>
       </n-space>
     </n-card>
 
     <n-card size="small">
       <n-spin v-if="loading" style="display: block; margin: 30px auto" />
-      <n-empty v-else-if="!rows.length" description="还没有会话绑定（发过请求后才会产生）" style="padding: 30px 0" />
+      <n-empty v-else-if="!rows.length" :description="tSrc('还没有会话绑定（发过请求后才会产生）')" style="padding: 30px 0" />
 
       <n-data-table
         v-else-if="!isMobile"

@@ -2,7 +2,7 @@ import { computed, onMounted, ref } from "vue";
 import { call, type AccountRow, type ProbeRow } from "@/api.ts";
 import { useBusy } from "@/busy.ts";
 import { ask, errText, toast } from "@/ui.ts";
-import { t } from "@/i18n/index.ts";
+import { t, tSrc } from "@/i18n/index.ts";
 
 /**
  * 号池数据与行内操作：列表、探活结果、刷新额度、恢复/删除。
@@ -60,7 +60,7 @@ export function useAccounts() {
 
   /**
    * 手动刷新令牌。
-   * 平时由服务端巡检自动做，这个按钮是"我现在就想要新令牌"（比如刚在别处撤销了会话）。
+   * 平时由服务端巡检自动做，这个按钮是我现在就想要新令牌（比如刚在别处撤销了会话）。
    */
   async function refreshToken(row: AccountRow): Promise<void> {
     await busy.run("token:" + row.id, async () => {

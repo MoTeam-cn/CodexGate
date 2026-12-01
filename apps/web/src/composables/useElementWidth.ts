@@ -1,7 +1,8 @@
+import { tSrc } from "../i18n/index.ts";
 import { onUnmounted, ref, watch, type Ref } from "vue";
 
 /**
- * 监听某个元素的宽度，用来做"空间够就平铺、不够才折叠"的决定。
+ * 监听某个元素的宽度，用来做空间够就平铺、不够才折叠的决定。
  * 传 ref 也行，传 null 就等元素挂上再绑。
  */
 export function useElementWidth(target: Ref<HTMLElement | null | undefined>) {

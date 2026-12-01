@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useI18n } from "@/i18n/index.ts";
+import { useI18n, tSrc } from "@/i18n/index.ts";
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NSpace, NTag } from "naive-ui";
 import { computed, ref } from "vue";
 import { authApi, getFingerprint, setTicket } from "@/api";
@@ -20,10 +20,10 @@ const fingerprint = ref(getFingerprint());
 
 const strength = computed(() => {
   const v = password.value;
-  if (v.length >= 16 && /[^a-zA-Z0-9]/.test(v)) return { text: "很强", type: "success" as const };
-  if (v.length >= 12) return { text: "够用", type: "info" as const };
-  if (v.length >= 8) return { text: "偏弱", type: "warning" as const };
-  return { text: "太短", type: "error" as const };
+  if (v.length >= 16 && /[^a-zA-Z0-9]/.test(v)) return { text: tSrc("很强"), type: "success" as const };
+  if (v.length >= 12) return { text: tSrc("够用"), type: "info" as const };
+  if (v.length >= 8) return { text: tSrc("偏弱"), type: "warning" as const };
+  return { text: tSrc("太短"), type: "error" as const };
 });
 
 async function submit(): Promise<void> {
@@ -40,7 +40,7 @@ async function submit(): Promise<void> {
   try {
     const r = await authApi.setup(password.value);
     if (r?.ticket) setTicket(r.ticket);
-    toast.success("初始化完成");
+    toast.success(tSrc("初始化完成"));
     emit("done");
   } catch (e) {
     error.value = errText(e);
@@ -54,13 +54,13 @@ async function submit(): Promise<void> {
   <n-card size="small" :title="t('auth.setupTitle')" :style="{ maxWidth: '460px', margin: '48px auto' }">
     <n-space vertical :size="12">
       <n-alert type="info" :bordered="false">
-        第一次使用，先给自己设一个<b>面板口令</b>。口令只以 scrypt 哈希保存在服务器，
-        <b>无法找回</b>；忘了就得在服务器上执行 <code>node server/cli.ts reset-key</code> 重置。
+        第一次使用，先给自己设一个<b>{{ tSrc('面板口令') }}</b>。口令只以 scrypt 哈希保存在服务器，
+        <b>{{ tSrc('无法找回') }}</b>{{ tSrc('；忘了就得在服务器上执行') }} <code>node server/cli.ts reset-key</code> 重置。
       </n-alert>
 
       <n-form @submit.prevent="submit">
         <n-form-item :label="t('auth.password')" :show-feedback="false">
-          <n-input v-model:value="password" type="password" show-password-on="click" placeholder="至少 8 位，建议 16 位以上" @keyup.enter="submit" />
+          <n-input v-model:value="password" type="password" show-password-on="click" :placeholder="tSrc('至少 8 位，建议 16 位以上')" @keyup.enter="submit" />
         </n-form-item>
         <div class="row" style="margin: 6px 0 10px">
           <n-tag size="tiny" :bordered="false" :type="strength.type">{{ strength.text }}</n-tag>

@@ -1,9 +1,10 @@
+import { tSrc } from "../i18n/index.ts";
 import { computed, onUnmounted, ref } from "vue";
 import { call, oauth, type OAuthResult } from "@/api.ts";
 import { copyText, errText, notify, toast } from "@/ui.ts";
 
 /**
- * OAuth 登录：服务器部署走"手动粘贴"，本机运行走"自动回调"。
+ * OAuth 登录：服务器部署走手动粘贴，本机运行走自动回调。
  * 两种模式都保留，由用户显式选择，不锁死一条路径。
  */
 export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
@@ -50,14 +51,14 @@ export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
           result.value = s.status;
           stopPolling();
           if (s.status.ok) {
-            notify.ok("登录成功", "账号 #" + s.status.accountId + " · " + s.status.message);
+            notify.ok(tSrc("登录成功"), tSrc("账号 #") + s.status.accountId + " · " + s.status.message);
             await onSuccess();
           } else {
-            notify.bad("登录失败", s.status.message);
+            notify.bad(tSrc("登录失败"), s.status.message);
           }
           return;
         }
-        if (n > 120) { stopPolling(); toast.warn("等待超时，可重新生成链接"); }
+        if (n > 120) { stopPolling(); toast.warn(tSrc("等待超时，可重新生成链接")); }
       } catch { /* 网络抖动忽略，下一轮再试 */ }
     }, 3000);
   }
@@ -75,9 +76,9 @@ export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
       if (mode.value === "auto") {
         window.open(r.url, "_blank", "noopener");
         startPolling();
-        notify.info("等待授权", "浏览器完成登录后会自动收尾，无需粘贴。");
+        notify.info(tSrc("等待授权"), tSrc("浏览器完成登录后会自动收尾，无需粘贴。"));
       } else {
-        notify.info("链接已复制", "浏览器打开 → 授权 → 把跳转后地址栏的整条地址复制回来粘贴。");
+        notify.info(tSrc("链接已复制"), tSrc("浏览器打开 → 授权 → 把跳转后地址栏的整条地址复制回来粘贴。"));
       }
     } catch (e) {
       toast.error(errText(e));
@@ -95,13 +96,13 @@ export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
         result.value = s.status;
         if (s.status.ok) {
           stopPolling();
-          notify.ok("登录成功", s.status.message);
+          notify.ok(tSrc("登录成功"), s.status.message);
           await onSuccess();
         } else {
           toast.error(s.status.message);
         }
       } else {
-        toast.info("还没有接到回调，稍等或改用手动粘贴");
+        toast.info(tSrc("还没有接到回调，稍等或改用手动粘贴"));
       }
     } catch (e) {
       toast.error(errText(e));
@@ -117,7 +118,7 @@ export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
       authUrl.value = "";
       pending.value = 0;
       result.value = null;
-      toast.info("已取消本次登录");
+      toast.info(tSrc("已取消本次登录"));
     } catch (e) {
       toast.error(errText(e));
     }
@@ -126,13 +127,13 @@ export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
   /** 粘贴回调地址或纯 code */
   async function submitManual(): Promise<boolean> {
     const input = manualInput.value.trim();
-    if (!input) { toast.warn("先粘贴回调地址或授权码"); return false; }
+    if (!input) { toast.warn(tSrc("先粘贴回调地址或授权码")); return false; }
     submitting.value = true;
     try {
       const r = await oauth.submit(input);
       result.value = r;
       if (r.ok) {
-        notify.ok("登录成功", "账号 #" + r.accountId + " · " + r.message);
+        notify.ok(tSrc("登录成功"), tSrc("账号 #") + r.accountId + " · " + r.message);
         manualInput.value = "";
         stopPolling();
         await onSuccess();
@@ -150,10 +151,10 @@ export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
 
   /** 导入 refresh_token：已存在的账号只更新令牌 */
   async function importRefreshToken(token: string): Promise<boolean> {
-    if (!token.trim()) { toast.warn("先粘贴 refresh_token"); return false; }
+    if (!token.trim()) { toast.warn(tSrc("先粘贴 refresh_token")); return false; }
     try {
       const r = await call<{ id: number; created?: boolean }>("account.refreshToken", { refreshToken: token.trim() });
-      toast.success((r.created ? "已新增账号 #" : "已更新账号 #") + r.id);
+      toast.success((r.created ? tSrc("已新增账号 #") : tSrc("已更新账号 #")) + r.id);
       await onSuccess();
       return true;
     } catch (e) {
@@ -164,10 +165,10 @@ export function useOAuthLogin(onSuccess: () => Promise<void> | void) {
 
   /** 导入 API Key */
   async function importApiKey(key: string, name: string): Promise<boolean> {
-    if (!key.trim()) { toast.warn("先粘贴 API Key"); return false; }
+    if (!key.trim()) { toast.warn(tSrc("先粘贴 API Key")); return false; }
     try {
       const r = await call<{ id: number }>("account.create", { apiKey: key.trim(), name: name.trim() || undefined });
-      toast.success("已添加 API Key 账号 #" + r.id);
+      toast.success(tSrc("已添加 API Key 账号 #") + r.id);
       await onSuccess();
       return true;
     } catch (e) {

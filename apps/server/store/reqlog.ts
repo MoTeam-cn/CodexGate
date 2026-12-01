@@ -1,4 +1,4 @@
-import { insertRequestLog } from "./logs.ts";
+import { hasLogFor, insertRequestLog } from "./logs.ts";
 import { nowSec } from "../utils.ts";
 import type { Db } from "./db.ts";
 
@@ -46,6 +46,8 @@ export function ensureLogged(db: Db, target: object, info: {
    */
   const timer = setTimeout(() => {
     if (wasLogged(reqId)) return;
+    /* 库里已经有这条请求的日志（路由写过了）就跳过 */
+    if (hasLogFor(db, reqId)) { markLogged(reqId); return; }
     const ok = info.status > 0 && info.status < 400;
   insertRequestLog(db, {
     reqId,
@@ -59,8 +61,8 @@ export function ensureLogged(db: Db, target: object, info: {
     latencyMs: Date.now() - info.startedAt,
     clientIp: info.clientIp ?? "",
     userAgent: info.userAgent ?? "",
-    detail: "auto-logged：这条请求没有走路由的日志分支（请补 insertRequestLog）"
+    detail: "auto-logged: 仅占位，路由收尾后会被真实日志覆盖"
     });
-  }, 1500);
+  }, 4000);
   (timer as any).unref?.();
 }

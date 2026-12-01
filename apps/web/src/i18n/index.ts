@@ -1,6 +1,7 @@
 import { computed } from "vue";
 import { createI18n } from "vue-i18n";
 import { en } from "./en.ts";
+import { SRC_EN } from "./src-en.ts";
 import { zh } from "./zh.ts";
 
 /**
@@ -73,6 +74,15 @@ export function t(key: string, params?: Record<string, string | number>): string
   return params ? i18n.global.t(key, params) : i18n.global.t(key);
 }
 
+/**
+ * 按中文原文翻译（给没抽 key 的历史文案用）。
+ * 读 locale.value，所以在模板/计算属性里调用会跟着语言切换。
+ */
+export function tSrc(zh: string): string {
+  if (locale.value === "zh") return zh;
+  return SRC_EN[zh] ?? zh;
+}
+
 export function hasKey(key: string): boolean {
   return key in zh;
 }
@@ -90,6 +100,7 @@ export function coverage(l: Locale): { done: number; total: number; pct: number 
 export function useI18n() {
   return {
     t,
+    tSrc,
     locale,
     setLocale,
     locales: LOCALES,

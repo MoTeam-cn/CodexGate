@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tSrc } from "../../i18n/index.ts";
 import { computed } from "vue";
 import { NProgress } from "naive-ui";
 import { durationText, relativeText } from "@/labels";
@@ -13,7 +14,7 @@ const props = defineProps<{
 
 const used = computed(() => props.win?.usedPercent ?? 0);
 const status = computed(() => (used.value >= 95 ? "error" : used.value >= 80 ? "warning" : "success"));
-const sub = computed(() => props.label + " · 已用 " + Math.round(used.value * 10) / 10 + "% · " + durationText(props.win?.windowSec ?? null));
+const sub = computed(() => props.label + tSrc(" · 已用 ") + Math.round(used.value * 10) / 10 + "% · " + durationText(props.win?.windowSec ?? null));
 </script>
 
 <template>

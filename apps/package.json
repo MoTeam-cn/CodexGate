@@ -1,6 +1,6 @@
 {
   "name": "codexgate",
-  "version": "0.4.12",
+  "version": "0.4.13",
   "private": true,
   "type": "module",
   "description": "OpenAI Codex 号池网关（Fastify 5 插件化 + Vue 3）：OAuth/API Key 聚合成 Responses API，指纹按 rustls 对齐，带模型实锤与生图",

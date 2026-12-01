@@ -1,10 +1,11 @@
+import { tSrc } from "../i18n/index.ts";
 import { computed, ref } from "vue";
 import { call } from "@/api";
 
 /**
  * 更新检查。
  *
- * 数据源两级（都是前端发起，后端只当"有代理的转发器"）：
+ * 数据源两级（都是前端发起，后端只当有代理的转发器）：
  *   1. 服务端 `update.check`：走网关自己的出口（可配代理与镜像源），国内也能查 —— 首选
  *   2. 浏览器直连 api.github.com：服务端也没网时兜底
  *
@@ -87,14 +88,14 @@ export function cacheFresh(now = Date.now()): boolean {
 /** 首选的：服务端出口（可走代理 / 镜像源） */
 async function fromServer(force: boolean): Promise<Partial<UpdateInfo>> {
   const r = await call<any>("update.check", { force });
-  if (!r || typeof r !== "object") throw new Error("服务端没有返回结果");
+  if (!r || typeof r !== "object") throw new Error(tSrc("服务端没有返回结果"));
   return {
     latest: r.latest ?? null,
     tag: r.tag ?? null,
     url: r.url ?? null,
     publishedAt: r.publishedAt ?? null,
     notes: r.notes ?? null,
-    error: r.ok ? null : (r.error ?? "服务端查询失败"),
+    error: r.ok ? null : (r.error ?? tSrc("服务端查询失败")),
     via: "server"
   };
 }
@@ -107,14 +108,14 @@ async function fromBrowser(): Promise<Partial<UpdateInfo>> {
   if (res.status === 404) {
     const tags = await fetch("https://api.github.com/repos/" + REPO + "/tags?per_page=1", { headers });
     if (tags.status === 404) {
-      throw new Error("拿不到发布信息：仓库是私有的（公开 API 看不到）或还没发布 Release。国内可配 updateApiBase 反代（例：https://gh-proxy.com/https://api.github.com）。");
+      throw new Error(tSrc("拿不到发布信息：仓库是私有的（公开 API 看不到）或还没发布 Release。国内可配 updateApiBase 反代（例：https://gh-proxy.com/https://api.github.com）。"));
     }
-    if (!tags.ok) throw new Error(tags.status === 403 ? "GitHub 接口限流了，稍后再试" : "GitHub 返回 " + tags.status);
+    if (!tags.ok) throw new Error(tags.status === 403 ? tSrc("GitHub 接口限流了，稍后再试") : tSrc("GitHub 返回 ") + tags.status);
     const list = (await tags.json()) as Array<{ name: string }>;
     const tag = list[0]?.name ?? null;
     return { latest: tag, tag, url: "https://github.com/" + REPO + "/releases", publishedAt: null, notes: null, via: "browser" };
   }
-  if (!res.ok) throw new Error(res.status === 403 ? "GitHub 接口限流了，稍后再试" : "GitHub 返回 " + res.status);
+  if (!res.ok) throw new Error(res.status === 403 ? tSrc("GitHub 接口限流了，稍后再试") : tSrc("GitHub 返回 ") + res.status);
   const rel = (await res.json()) as any;
   return {
     latest: String(rel.tag_name ?? rel.name ?? "").replace(/^v/i, "") || null,
@@ -146,7 +147,7 @@ export async function checkForUpdate(current: string, force = false): Promise<Up
     try {
       patch = await fromBrowser();
     } catch (e2: any) {
-      error = [e?.message, e2?.message].filter(Boolean).join(" · ") || "检查失败";
+      error = [e?.message, e2?.message].filter(Boolean).join(" · ") || tSrc("检查失败");
     }
   }
 
@@ -195,11 +196,11 @@ export function useUpdateCheck() {
     }),
     lastCheckedText: computed(() => {
       const v = info.value;
-      if (!v) return "还没检查过";
+      if (!v) return tSrc("还没检查过");
       const mins = Math.floor((Date.now() - v.checkedAt) / 60000);
-      if (mins < 1) return "刚刚";
-      if (mins < 60) return mins + " 分钟前";
-      return Math.floor(mins / 60) + " 小时前";
+      if (mins < 1) return tSrc("刚刚");
+      if (mins < 60) return mins + tSrc(" 分钟前");
+      return Math.floor(mins / 60) + tSrc(" 小时前");
     }),
     checkForUpdate
   };

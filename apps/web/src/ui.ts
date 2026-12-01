@@ -1,6 +1,6 @@
 import { h } from "vue";
 import { NInput, type DialogApi, type MessageApi, type NotificationApi } from "naive-ui";
-import { t } from "@/i18n/index.ts";
+import { t, tSrc } from "@/i18n/index.ts";
 
 /**
  * 全局消息桥：naive-ui 的 message/dialog/notification 必须在 provider 内部用 useXxx() 取，
@@ -37,8 +37,8 @@ export function ask(opts: { title: string; body: string; ok?: string; danger?: b
     dialogApi.warning({
       title: opts.title,
       content: opts.body,
-      positiveText: opts.ok ?? "确定",
-      negativeText: "取消",
+      positiveText: opts.ok ?? tSrc("确定"),
+      negativeText: tSrc("取消"),
       onPositiveClick: () => resolve(true),
       onNegativeClick: () => resolve(false),
       onClose: () => resolve(false),
@@ -54,7 +54,7 @@ export function ask(opts: { title: string; body: string; ok?: string; danger?: b
  * 内网 `http://192.168.x.x` 打开面板时它是 undefined / 拒绝写，所以：
  *   1. 安全上下文 → 异步 Clipboard API（最省事）
  *   2. 否则 → **同步** execCommand（必须留在用户点击的同一个调用栈里，中间不能 await，
- *      否则"用户手势"过期，execCommand 直接返回 false）
+ *      否则用户手势过期，execCommand 直接返回 false）
  *   3. 都失败 → 弹出已全选的文本框，让用户自己 Ctrl+C
  */
 export function copyText(text: string): boolean {
@@ -86,7 +86,7 @@ function execCopy(value: string): boolean {
     const ta = document.createElement("textarea");
     ta.value = value;
     ta.setAttribute("readonly", "");
-    /* 必须"在视口里"且可选中，否则某些浏览器会拒绝复制；用 1px + 透明骗过去 */
+    /* 必须在视口里且可选中，否则某些浏览器会拒绝复制；用 1px + 透明骗过去 */
     ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;outline:none;box-shadow:none;background:transparent;opacity:0;";
     document.body.appendChild(ta);
 
@@ -134,7 +134,7 @@ function showManualCopy(value: string): void {
 
 export function errText(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  if (msg.includes("401")) return "面板密钥无效或已过期";
-  if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) return "连不上网关（进程还活着吗？）";
+  if (msg.includes("401")) return tSrc("面板密钥无效或已过期");
+  if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) return tSrc("连不上网关（进程还活着吗？）");
   return msg;
 }

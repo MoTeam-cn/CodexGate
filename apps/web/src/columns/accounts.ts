@@ -4,7 +4,7 @@ import { oneLine, tip, tipPanel } from "@/components/ui/tooltip.ts";
 import type { AccountRow, ProbeRow } from "@/api.ts";
 import { tokenStateOf } from "@/labels.ts";
 import { authModeOf, creditsText, durationText, fmtShort, planText, resetText, statusOf, tzName } from "@/labels.ts";
-import { t } from "@/i18n/index.ts";
+import { t, tSrc } from "@/i18n/index.ts";
 
 /**
  * 号池表格列：每格只占一行（长内容进 tooltip），
@@ -56,7 +56,7 @@ function windowCell(win: UsageWindowLike | undefined, label: string) {
 
 /**
  * 令牌格：一眼看出 access_token 还能用多久。
- * 服务端会在过期前自动刷新，这一列存在的意义是"能看见它确实在刷"。
+ * 服务端会在过期前自动刷新，这一列存在的意义是能看见它确实在刷。
  */
 function tokenCell(row: AccountRow) {
   const info = row.token;

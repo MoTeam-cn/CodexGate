@@ -175,6 +175,8 @@ export function openDb(dataDir: string): Db {
   ensureColumn(raw, "accounts", "protocols", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(raw, "api_keys", "protocols", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(raw, "accounts", "user_id", "TEXT");
+  /* 一条请求一行日志：靠 req_id 去重（见 logs.ts 的先删后插） */
+  raw.exec("CREATE INDEX IF NOT EXISTS idx_request_logs_req ON request_logs(req_id)");
   return { raw, path: file };
 }
 

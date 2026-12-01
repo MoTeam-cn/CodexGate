@@ -26,6 +26,8 @@ export function insertRequestLog(db: Db, row: Partial<RequestLogRow> & { reqId: 
 }
 
 function insertRequestLogUnsafe(db: Db, row: Partial<RequestLogRow> & { reqId: string; ts: number }): void {
+  /* 一个 req_id 只留一行：兜底占位日志会被路由的真实日志覆盖 */
+  if (row.reqId) run(db, "DELETE FROM request_logs WHERE req_id = ?", row.reqId);
   const u: TokenUsage = row.usage ?? { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
   run(db,
     `INSERT INTO request_logs (req_id, ts, protocol, model, sent_model, response_model, model_audit, engine_ok, account_id, key_id,
@@ -40,6 +42,13 @@ function insertRequestLogUnsafe(db: Db, row: Partial<RequestLogRow> & { reqId: s
     u.inputTokens, u.cachedInputTokens, u.cacheWriteInputTokens, u.outputTokens, u.reasoningTokens, u.totalTokens,
     row.reasoningStripped ?? 0, row.clientIp ?? "", row.userAgent ?? "", (row.detail ?? "").slice(0, 2000),
     row.serviceTier ?? "", row.reasoningEffort ?? "", row.promptFingerprint ?? "");
+}
+
+/** 这个 reqId 是否已经写过日志（兜底判定用） */
+export function hasLogFor(db: Db, reqId: string): boolean {
+  if (!reqId) return false;
+  const r = get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM request_logs WHERE req_id = ?", reqId);
+  return (r?.n ?? 0) > 0;
 }
 
 export function queryRequestLogs(db: Db, q: LogQuery): any[] {

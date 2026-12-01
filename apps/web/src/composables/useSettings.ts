@@ -1,3 +1,4 @@
+import { tSrc } from "../i18n/index.ts";
 import { computed, onMounted, reactive, ref } from "vue";
 import { call, image, net, taskStatus, type ImageProbeResult, type NetTestResult, type SettingsPayload } from "@/api.ts";
 import { useBusy } from "@/busy.ts";
@@ -35,13 +36,13 @@ export function useSettings() {
     if (!data.value) return;
     Object.assign(hot, data.value.hot);
     dirty.value = {};
-    toast.info("已还原为当前生效值");
+    toast.info(tSrc("已还原为当前生效值"));
   }
 
   /** 保存：代理变更前二次确认（切错了下一个请求就失败） */
   async function save(): Promise<void> {
     const keys = Object.keys(dirty.value).filter((k) => dirty.value[k]);
-    if (!keys.length) { toast.info("没有改动"); return; }
+    if (!keys.length) { toast.info(tSrc("没有改动")); return; }
 
     const proxyChanged =
       keys.includes("upstreamProxy") &&
@@ -50,11 +51,11 @@ export function useSettings() {
     if (proxyChanged) {
       const next = String(hot.upstreamProxy ?? "").trim();
       const ok = await ask({
-        title: "确认切换出站代理？",
-        body: "新代理：" + (next || "直连（清空代理）") +
+        title: tSrc("确认切换出站代理？"),
+        body: tSrc("新代理：") + (next || tSrc("直连（清空代理）")) +
           "\n\n切换后所有新请求立刻走新出口，正在跑的 SSE 会话仍用旧连接；" +
-          "如果代理不通，下一次请求就会失败或多等超时。建议先「测试连通性」再保存。",
-        ok: "确认切换"
+          tSrc("如果代理不通，下一次请求就会失败或多等超时。建议先「测试连通性」再保存。"),
+        ok: tSrc("确认切换")
       });
       if (!ok) return;
     }
@@ -69,8 +70,8 @@ export function useSettings() {
           failed.push(k + "：" + errText(e));
         }
       }
-      if (failed.length) notify.bad("部分设置保存失败", failed.join("\n"));
-      else toast.success("已保存 " + keys.length + " 项（热生效）");
+      if (failed.length) notify.bad(tSrc("部分设置保存失败"), failed.join("\n"));
+      else toast.success(tSrc("已保存 ") + keys.length + tSrc(" 项（热生效）"));
       await load();
       if (proxyChanged) void testProxy(false);
     } finally {
@@ -85,7 +86,7 @@ export function useSettings() {
     try {
       const r = await net.test(useDraft ? String(hot.upstreamProxy ?? "") : undefined);
       testResult.value = r;
-      if (r.ok) toast.success("连通性正常");
+      if (r.ok) toast.success(tSrc("连通性正常"));
       else toast.warn(r.verdict);
     } catch (e) {
       toast.error(errText(e));
@@ -98,8 +99,8 @@ export function useSettings() {
     busy.set("net.egress", true);
     try {
       const r = await call<any>("settings.set", { key: "egress" });
-      if (r.warnings?.length) notify.bad("出口有告警", r.warnings.join("；"));
-      else notify.ok("出口正常", r.message ?? "ok");
+      if (r.warnings?.length) notify.bad(tSrc("出口有告警"), r.warnings.join("；"));
+      else notify.ok(tSrc("出口正常"), r.message ?? "ok");
       await load();
     } catch (e) {
       toast.error(errText(e));
@@ -130,16 +131,16 @@ export function useSettings() {
           task = await taskStatus<ImageProbeResult>(started.taskId);
         }
         if (task.status === "running") {
-          toast.warn("生图自检超时（3 分钟），上游可能卡住了，稍后用「运行日志」看看");
+          toast.warn(tSrc("生图自检超时（3 分钟），上游可能卡住了，稍后用「运行日志」看看"));
           return;
         }
         if (task.status === "error") {
-          toast.error("生图自检失败：" + (task.error ?? "未知错误"));
+          toast.error(tSrc("生图自检失败：") + (task.error ?? tSrc("未知错误")));
           return;
         }
         imageTest.value = task.result ?? null;
-        if (imageTest.value?.ok) toast.success("生图自检通过：" + imageTest.value.message);
-        else toast.warn("生图自检未通过：" + (imageTest.value?.message ?? "无结果"));
+        if (imageTest.value?.ok) toast.success(tSrc("生图自检通过：") + imageTest.value.message);
+        else toast.warn(tSrc("生图自检未通过：") + (imageTest.value?.message ?? tSrc("无结果")));
       } catch (e) {
         toast.error(errText(e));
       } finally {
@@ -152,8 +153,8 @@ export function useSettings() {
     await busy.run("models.refresh", async () => {
       try {
         const r = await call<{ message: string; count: number; tookMs?: number }>("models.refresh", {});
-        toast.success("模型目录：" + r.message + (r.count ? "（" + r.count + " 个）" : "") +
-          (r.tookMs ? " · " + (r.tookMs / 1000).toFixed(1) + " 秒" : ""));
+        toast.success(tSrc("模型目录：") + r.message + (r.count ? "（" + r.count + tSrc(" 个）") : "") +
+          (r.tookMs ? " · " + (r.tookMs / 1000).toFixed(1) + tSrc(" 秒") : ""));
       } catch (e) {
         toast.error(errText(e));
       }

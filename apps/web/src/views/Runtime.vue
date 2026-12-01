@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tSrc } from "../i18n/index.ts";
 import { h, onMounted, onUnmounted, ref } from "vue";
 import { NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, NSwitch, NTag, type DataTableColumns } from "naive-ui";
 import { call, fmtTime } from "@/api";
@@ -31,15 +32,15 @@ function syncTimer() {
 }
 
 const columns: DataTableColumns<RuntimeRow> = [
-  { title: "时间", key: "ts", width: 168, render: (r) => h("span", { class: "mono" }, fmtTime(r.ts)) },
+  { title: tSrc("时间"), key: "ts", width: 168, render: (r) => h("span", { class: "mono" }, fmtTime(r.ts)) },
   {
-    title: "级别", key: "level", width: 88,
+    title: tSrc("级别"), key: "level", width: 88,
     render: (r) => h(NTag, {
       size: "small", bordered: false,
       type: levelOf(r.level).type
     }, { default: () => levelOf(r.level).text })
   },
-  { title: "内容", key: "msg", minWidth: 380, render: (r) => h("span", { class: "mono" }, r.msg) }
+  { title: tSrc("内容"), key: "msg", minWidth: 380, render: (r) => h("span", { class: "mono" }, r.msg) }
 ];
 
 onMounted(async () => { await load(); syncTimer(); });
@@ -50,10 +51,10 @@ onUnmounted(() => { if (timer !== null) window.clearInterval(timer); });
   <div class="page">
     <n-card size="small">
       <n-space align="center">
-        <n-button size="small" :loading="loading" @click="load">刷新</n-button>
+        <n-button size="small" :loading="loading" @click="load">{{ tSrc('刷新') }}</n-button>
         <span class="row" style="gap: 6px">
           <n-switch v-model:value="auto" size="small" @update:value="syncTimer" />
-          <span class="dim" style="font-size: 12px">每 5s 自动刷新</span>
+          <span class="dim" style="font-size: 12px">{{ tSrc('每 5s 自动刷新') }}</span>
         </span>
         <span class="dim" style="font-size: 12px">最近 {{ rows.length }} 条</span>
       </n-space>
@@ -61,7 +62,7 @@ onUnmounted(() => { if (timer !== null) window.clearInterval(timer); });
 
     <n-card size="small">
       <n-spin v-if="loading && !rows.length" style="display: block; margin: 30px auto" />
-      <n-empty v-else-if="!rows.length" description="暂无运行日志" style="padding: 30px 0" />
+      <n-empty v-else-if="!rows.length" :description="tSrc('暂无运行日志')" style="padding: 30px 0" />
 
       <n-data-table
         v-else-if="!isMobile"

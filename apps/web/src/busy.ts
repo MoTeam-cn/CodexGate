@@ -1,8 +1,9 @@
+import { tSrc } from "./i18n/index.ts";
 import { computed, ref } from "vue";
 
 /**
  * 按 key 的加载态。每个按钮/动作给一个独立 key（带上 id），
- * 避免"点一个按钮，全页按钮都在转"。
+ * 避免点一个按钮，全页按钮都在转。
  */
 export function useBusy() {
   const keys = ref<string[]>([]);

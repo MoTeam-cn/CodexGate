@@ -1,3 +1,4 @@
+import { tSrc } from "./i18n/index.ts";
 import { netBegin, netEnd } from "@/composables/useNetActivity.ts";
 import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getBackend, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "@/crypto/channel.ts";
 
@@ -11,14 +12,14 @@ import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getBacken
 export { authApi, dropChannel, ensureChannel, forgetPin, getBackend, getFingerprint, getPinnedFingerprint, getTicket, setTicket, setTransport };
 
 export class UnauthorizedError extends Error {
-  constructor(message = "需要登录面板") {
+  constructor(message = tSrc("需要登录面板")) {
     super(message);
   }
 }
 
 /** 403：有身份但不允许做这个操作（票据被吊销等） */
 export class ForbiddenError extends Error {
-  constructor(message = "没有访问权限") {
+  constructor(message = tSrc("没有访问权限")) {
     super(message);
   }
 }
@@ -26,7 +27,7 @@ export class ForbiddenError extends Error {
 /** 未初始化：前端要切到初始化页 */
 export class NotInitializedError extends Error {
   constructor() {
-    super("系统还没初始化");
+    super(tSrc("系统还没初始化"));
   }
 }
 

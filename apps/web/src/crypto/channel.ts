@@ -1,3 +1,4 @@
+import { tSrc } from "../i18n/index.ts";
 import {
   ecdhSharedX,
   gcmDecrypt,
@@ -161,7 +162,7 @@ export async function ensureChannel(): Promise<HandshakeState> {
   if (state) return state;
 
   const res = await fetch(apiBase() + "/api/handshake", { headers: { accept: "application/json" } });
-  if (!res.ok) throw new Error("握手失败：HTTP " + res.status);
+  if (!res.ok) throw new Error(tSrc("握手失败：HTTP ") + res.status);
   const info = (await res.json()) as {
     sid: string; ephemeralPub: string; identityPub: string; signature: string; fingerprint: string; initialized: boolean;
   };
@@ -169,12 +170,12 @@ export async function ensureChannel(): Promise<HandshakeState> {
   /* 校验身份签名：签名覆盖 sid + 服务端临时公钥 */
   const signed = new Uint8Array([...enc.encode(info.sid), ...b64ToBytes(info.ephemeralPub)]);
   const sigOk = await verifyIdentity(info.identityPub, signed, info.signature);
-  if (!sigOk) throw new Error("服务端身份签名校验失败（可能被中间人替换）");
+  if (!sigOk) throw new Error(tSrc("服务端身份签名校验失败（可能被中间人替换）"));
 
   /* TOFU 钉指纹：第一次记住，之后必须一致 */
   const pinned = localStorage.getItem(PIN_KEY);
   if (pinned && pinned !== info.fingerprint) {
-    throw new Error("服务器身份指纹变了（可能是中间人，或系统被重置过）。核对无误后可在登录页选择『信任新指纹』。 ");
+    throw new Error(tSrc("服务器身份指纹变了（可能是中间人，或系统被重置过）。核对无误后可在登录页选择『信任新指纹』。 "));
   }
   if (!pinned) localStorage.setItem(PIN_KEY, info.fingerprint);
 
@@ -195,7 +196,7 @@ export async function ensureChannel(): Promise<HandshakeState> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ sid: info.sid, clientPub: bytesToB64(clientPub) })
   });
-  if (!done.ok) throw new Error("握手失败：服务端拒绝临时公钥");
+  if (!done.ok) throw new Error(tSrc("握手失败：服务端拒绝临时公钥"));
 
   const key = await deriveSessionKey(priv, info.ephemeralPub, info.sid);
   state = {
@@ -227,7 +228,7 @@ async function postEnvelope(payload: unknown): Promise<{ status: number; data: a
   });
   const raw = await res.json().catch(() => null);
   if (raw && raw.error && !raw.n) return { status: res.status, data: raw };
-  if (!raw?.n || !raw?.c) throw new ChannelError("响应格式异常");
+  if (!raw?.n || !raw?.c) throw new ChannelError(tSrc("响应格式异常"));
   const plain = await decryptWith(s.key, b64ToBytes(raw.n), b64ToBytes(raw.c));
   return { status: res.status, data: JSON.parse(dec.decode(plain as any)) };
 }
@@ -267,9 +268,9 @@ export async function secureCall(payload: SecurePayload): Promise<any> {
   }
 
   const code = String(out.data?.error?.code ?? "");
-  if (out.status === 401) throw new ChannelError(code === "login_required" ? "需要重新登录" : "口令不对", code || "unauthorized");
-  if (out.status >= 403 && out.status < 500) throw new ChannelError(String(out.data?.error?.message ?? "请求失败 " + out.status), code || "error");
-  if (out.status >= 500) throw new ChannelError(String(out.data?.error?.message ?? "服务端错误 " + out.status), code || "server_error");
+  if (out.status === 401) throw new ChannelError(code === "login_required" ? tSrc("需要重新登录") : tSrc("口令不对"), code || "unauthorized");
+  if (out.status >= 403 && out.status < 500) throw new ChannelError(String(out.data?.error?.message ?? tSrc("请求失败 ") + out.status), code || "error");
+  if (out.status >= 500) throw new ChannelError(String(out.data?.error?.message ?? tSrc("服务端错误 ") + out.status), code || "server_error");
   return out.data;
 }
 
