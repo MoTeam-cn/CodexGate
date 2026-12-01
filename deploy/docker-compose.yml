@@ -1,34 +1,31 @@
+# CodexGate · docker compose
+# 用法：docker compose up -d   （镜像来自 GHCR，基础镜像 node:24-bookworm-slim）
 services:
   codexgate:
-    build:
-      context: ..
-      dockerfile: Dockerfile
-    image: codexgate:latest
+    image: ghcr.io/moteam-cn/codexgate:latest
     container_name: codexgate
-    restart: unless-stopped
     ports:
       - "8787:8787"
+    environment:
+      # 面板密钥（务必改掉）
+      ADMIN_TOKEN: "cgk-please-change-me"
+      # 出口自检：off / warn / block
+      IP_CHECK: warn
+      TZ: Asia/Shanghai
+      # 需要走代理时二选一：写在这里，或启动后在面板「设置 → 网络」里改（可热生效）
+      # UPSTREAM_PROXY: "http://host.docker.internal:10808"
     volumes:
       - codexgate-data:/data
-    env_file:
-      - ../.env
-    environment:
-      DATA_DIR: /data
-      HOST: 0.0.0.0
-      PORT: "8787"
-
-  # 可选：rustls 出口边车（ClientHello 与 codex 同源）
-  # 启用后把 .env 里写成 UPSTREAM_PROXY=http://rustls-transport:8899 且 UPSTREAM_PROXY_TLS=terminated
-  rustls-transport:
-    image: rust:1-slim
-    working_dir: /src
-    command: ["sh", "-c", "cargo build --release && ./target/release/codexgate-rustls-transport"]
-    environment:
-      LISTEN: 0.0.0.0:8899
-      ALPN: "h2,http/1.1"
-    volumes:
-      - ../tools/rustls-transport:/src
-    profiles: ["rustls"]
+    extra_hosts:
+      # 让容器能连到宿主机上的代理（Windows/macOS 的 v2ray/clash）
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
 volumes:
   codexgate-data:

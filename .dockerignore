@@ -1,4 +1,14 @@
 node_modules
+**/node_modules
+**/dist
 data
+apps/data
+apps/.tmp
 .git
+.github
+docs
 *.md
+apps/config.yaml
+apps/server.log
+*.log
+tools/rustls-transport/target

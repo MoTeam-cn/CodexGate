@@ -96,6 +96,53 @@ apps/web/src/
 号池列表直接显示 5 小时 / 7 天两条进度条 + 额度状态；点「详情」能看到套餐、额度、调用开关、消费控制、重置券、
 模型可用性、更新时间，以及可展开的**上游原始响应**。
 
+## Docker / GHCR
+
+镜像：`ghcr.io/moteam-cn/codexgate`，基础镜像 **`node:24-bookworm-slim`**（官方 Node.js slim，多阶段构建，
+运行时非 root，`/data` 卷持久化数据库与 config.yaml）。
+
+```bash
+# 拉取（main / latest / vX.Y.Z / sha-xxxx）
+docker pull ghcr.io/moteam-cn/codexgate:latest
+
+# 跑起来：数据放卷里，面板密钥固定
+docker run -d --name codexgate \
+  -p 8787:8787 \
+  -e ADMIN_TOKEN=cgk-换成你的密钥 \
+  -e IP_CHECK=warn \
+  -v codexgate-data:/data \
+  --restart unless-stopped \
+  ghcr.io/moteam-cn/codexgate:latest
+```
+
+docker compose（`deploy/docker-compose.yml` 同款）：
+
+```yaml
+services:
+  codexgate:
+    image: ghcr.io/moteam-cn/codexgate:latest
+    ports: ["8787:8787"]
+    environment:
+      ADMIN_TOKEN: cgk-换成你的密钥
+      IP_CHECK: warn
+      TZ: Asia/Shanghai
+    volumes:
+      - codexgate-data:/data
+    restart: unless-stopped
+volumes:
+  codexgate-data:
+```
+
+面板：`http://<host>:8787/panel`（前端用哈希路由，刷新不会丢当前页，形如 `/panel#/accounts`）。
+首次启动会在 `/data/config.yaml` 生成带注释的配置；改「需重启」的项要重建容器。
+
+自建镜像：
+
+```bash
+docker build -t codexgate:local .
+docker run -d -p 8787:8787 -e ADMIN_TOKEN=dev -v "$PWD/data:/data" codexgate:local
+```
+
 ## 配置：config.yaml（分可热更 / 需重启）
 
 首次启动会在 `apps/config.yaml` 生成一份带注释的完整配置，分两段：
