@@ -28,5 +28,27 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0"
-  }
+  },
+  "license": "Apache-2.0",
+  "author": "MoTeam-cn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MoTeam-cn/CodexGate.git",
+    "directory": "apps"
+  },
+  "bugs": {
+    "url": "https://github.com/MoTeam-cn/CodexGate/issues"
+  },
+  "homepage": "https://github.com/MoTeam-cn/CodexGate#readme",
+  "keywords": [
+    "codex",
+    "chatgpt",
+    "openai",
+    "responses-api",
+    "gateway",
+    "reverse-proxy",
+    "account-pool",
+    "fastify",
+    "vue3"
+  ]
 }
