@@ -295,5 +295,7 @@ export const zh: Record<string, string> = {
   "settings.selfUse": "自用模式",
   "settings.selfUseHint": "开启后，错误信息里会带上「去面板改哪个配置」的提示（对外的网关建议关闭，别把内部变量名告诉调用方）。",
   "account.created": "已添加账号 #{id}",
-  "account.updated": "该账号已存在，已更新令牌（#{id}）"
+  "account.updated": "该账号已存在，已更新令牌（#{id}）",
+  "settings.saveHint": "保存即热生效；改代理会二次确认",
+  "settings.saveNow": "保存并生效"
 };

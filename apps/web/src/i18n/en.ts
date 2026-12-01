@@ -295,5 +295,7 @@ export const en: Record<string, string> = {
   "settings.selfUse": "Self-use mode",
   "settings.selfUseHint": "When on, error messages include hints like \"change this setting in the panel\". Keep it off for a shared gateway so clients never learn internal variable names.",
   "account.created": "Account #{id} added",
-  "account.updated": "Account already existed — tokens updated (#{id})"
+  "account.updated": "Account already existed — tokens updated (#{id})",
+  "settings.saveHint": "Changes apply immediately; proxy changes ask for confirmation",
+  "settings.saveNow": "Save & apply"
 };

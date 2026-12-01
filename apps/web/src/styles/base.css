@@ -16,6 +16,8 @@ body {
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .page { display: flex; flex-direction: column; gap: 14px; padding-bottom: 32px; }
+/* 设置页底部有吸附保存条，多留一点，免得滑到底还被压住 */
+.page.has-sticky-bar { padding-bottom: 6px; }
 .field-label { color: #8b93a7; font-size: 12px; margin-bottom: 4px; }
 
 /* 原始 JSON / 长文本展示 */
@@ -65,15 +67,41 @@ body {
   cursor: default;
 }
 
-/* 底部吸附的保存条 */
+/**
+ * 底部吸附的保存条。
+ * 别贴着视口底边：留 bottom 间距 + 圆角 + 浮起阴影，看起来像"浮在内容上的一条操作带"，
+ * 而不是页面被裁掉一截。左侧那道暖色是用 inset 阴影画的，省一个 DOM。
+ */
 .sticky-bar {
   position: sticky;
-  bottom: 0;
-  background: #16181f;
-  border: 1px solid #2a2f3a;
-  border-radius: 10px;
-  padding: 10px 12px;
-  box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid #303643;
+  background: rgba(24, 27, 34, 0.95);
+  backdrop-filter: blur(10px);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.45),
+    inset 3px 0 0 0 #e8b339;
+}
+
+/* 把右侧按钮推到最右边 */
+.sticky-bar .bar-grow { flex: 1 1 auto; min-width: 8px; }
+
+@media (max-width: 640px) {
+  .sticky-bar {
+    bottom: 10px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+  .sticky-bar .bar-grow { display: none; }
+  .sticky-bar .bar-hint { width: 100%; }
 }
 
 /* 顶部固定栏：始终置顶，滚动时不会跑掉 */

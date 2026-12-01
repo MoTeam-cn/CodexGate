@@ -22,7 +22,7 @@ const { t } = useI18n();
 </script>
 
 <template>
-  <div class="page">
+  <div class="page has-sticky-bar">
     <n-card v-if="!data" size="small"><n-skeleton height="220px" /></n-card>
 
     <template v-else>
@@ -115,11 +115,12 @@ const { t } = useI18n();
       </n-collapse>
 
       <Transition name="slide-up">
-        <div v-if="dirtyCount" class="row sticky-bar">
+        <div v-if="dirtyCount" class="sticky-bar">
           <n-tag size="small" type="warning" :bordered="false">{{ t("settings.unsaved", { n: dirtyCount }) }}</n-tag>
-          <n-button type="primary" size="small" :loading="saving" @click="save()">{{ t("common.save") }}</n-button>
+          <span class="dim bar-hint" style="font-size: 12px">{{ t("settings.saveHint") }}</span>
+          <div class="bar-grow" />
           <n-button size="small" quaternary @click="reset()">{{ t("settings.revert") }}</n-button>
-          <span class="dim" style="font-size: 12px">改代理会二次确认</span>
+          <n-button type="primary" size="small" :loading="saving" @click="save()">{{ t("settings.saveNow") }}</n-button>
         </div>
       </Transition>
     </template>
