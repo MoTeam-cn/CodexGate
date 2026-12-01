@@ -95,9 +95,7 @@ export async function collectResponseSse(
   headers: Record<string, any>,
   maxBytes = 32 * 1024 * 1024,
   /** 第一个"内容增量"到达时回调一次（给 TTFT 计时用；聚合模式本身不往客户端吐字） */
-  onFirstContent?: () => void,
-  /** 上游空闲多久算超时（毫秒）；0 表示不限 */
-  idleTimeoutMs = 120000
+  onFirstContent?: () => void
 ): Promise<CollectedResponse> {
   const decoded = decodeStream(stream, headers as any);
   if (onFirstContent) {
@@ -110,7 +108,7 @@ export async function collectResponseSse(
       }
     });
   }
-  const buf = await readDecoded(decoded, headers as any, maxBytes, idleTimeoutMs);
+  const buf = await readDecoded(decoded, headers as any, maxBytes);
   const events: Array<{ event: string; data: any }> = [];
   parseFrames(buf.toString("utf8"), events);
   return buildResponseFromEvents(events);

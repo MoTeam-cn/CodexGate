@@ -16,53 +16,17 @@ export function decodeStream(stream: IncomingMessage, headers: Record<string, st
   return out;
 }
 
-/**
- * 把上游响应体读成 Buffer。
- *
- * 必须有空闲超时：聚合模式（非流式请求）下我们会一直等 SSE 结束，
- * 上游如果发完 response.completed 还不关连接（keep-alive），
- * 原来的实现会一直挂到 socket 超时 —— 客户端看到的就是"一直没响应"。
- */
-export function readDecoded(
-  stream: IncomingMessage,
-  headers: Record<string, string | string[] | undefined>,
-  maxBytes = 2 * 1024 * 1024,
-  idleTimeoutMs = 120000
-): Promise<Buffer> {
+export function readDecoded(stream: IncomingMessage, headers: Record<string, string | string[] | undefined>, maxBytes = 2 * 1024 * 1024): Promise<Buffer> {
   const out = decodeStream(stream, headers) as IncomingMessage;
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    let done = false;
-    let timer: NodeJS.Timeout | null = null;
-    const arm = () => {
-      if (timer) clearTimeout(timer);
-      if (idleTimeoutMs <= 0) return;
-      timer = setTimeout(() => {
-        if (done) return;
-        done = true;
-        const err: any = new Error("upstream idle timeout after " + idleTimeoutMs + "ms");
-        err.code = "upstream_idle_timeout";
-        try { out.destroy(); } catch { /* ignore */ }
-        reject(err);
-      }, idleTimeoutMs);
-      (timer as any).unref?.();
-    };
-    const finish = (err: Error | null, buf?: Buffer) => {
-      if (done) return;
-      done = true;
-      if (timer) clearTimeout(timer);
-      err ? reject(err) : resolve(buf!);
-    };
-    arm();
     out.on("data", (c: Buffer) => {
-      arm();
       total += c.length;
-      if (total > maxBytes) { try { out.destroy(); } catch { /* ignore */ } finish(new Error("upstream body too large")); return; }
+      if (total > maxBytes) { out.destroy(); reject(new Error("upstream body too large")); return; }
       chunks.push(c);
     });
-    out.on("end", () => finish(null, Buffer.concat(chunks)));
-    out.on("close", () => finish(new Error("upstream closed before end")));
-    out.on("error", (e: Error) => finish(e));
+    out.on("end", () => resolve(Buffer.concat(chunks)));
+    out.on("error", reject);
   });
 }

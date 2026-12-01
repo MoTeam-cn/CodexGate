@@ -1,51 +1,21 @@
 import type { IncomingMessage } from "node:http";
 
-/**
- * 读客户端请求体。
- *
- * 带空闲超时：客户端（或中间层，比如 new-api）发了头却一直不把 body 发完时，
- * 原来的实现会一直挂着 —— 面板上就是"这次请求从来没有响应"。
- */
-export function readRaw(req: IncomingMessage, maxBytes: number, idleTimeoutMs = 30000): Promise<Buffer> {
+export function readRaw(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    let done = false;
-    let timer: NodeJS.Timeout | null = null;
-
-    const finish = (err: Error | null, buf?: Buffer) => {
-      if (done) return;
-      done = true;
-      if (timer) clearTimeout(timer);
-      err ? reject(err) : resolve(buf!);
-    };
-    const arm = () => {
-      if (timer) clearTimeout(timer);
-      if (idleTimeoutMs <= 0) return;
-      timer = setTimeout(() => {
-        const err: any = new Error("request body timeout after " + idleTimeoutMs + "ms");
-        err.code = "body_timeout";
-        try { req.destroy(); } catch { /* ignore */ }
-        finish(err);
-      }, idleTimeoutMs);
-      (timer as any).unref?.();
-    };
-
-    arm();
     req.on("data", (c: Buffer) => {
-      arm();
       total += c.length;
-      if (total > maxBytes) { try { req.destroy(); } catch { /* ignore */ } finish(new Error("request body too large")); return; }
+      if (total > maxBytes) { reject(new Error("request body too large")); req.destroy(); return; }
       chunks.push(c);
     });
-    req.on("end", () => finish(null, Buffer.concat(chunks)));
-    req.on("error", (e) => finish(e as Error));
-    req.on("aborted", () => finish(new Error("client aborted")));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
   });
 }
 
-export async function readJson<T = any>(req: IncomingMessage, maxBytes: number, idleTimeoutMs = 30000): Promise<T> {
-  const raw = await readRaw(req, maxBytes, idleTimeoutMs);
+export async function readJson<T = any>(req: IncomingMessage, maxBytes: number): Promise<T> {
+  const raw = await readRaw(req, maxBytes);
   const text = raw.toString("utf8").trim();
   if (!text) return {} as T;
   try {
