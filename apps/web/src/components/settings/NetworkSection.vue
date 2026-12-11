@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NAlert, NButton, NInput, NInputNumber, NSpace, NSwitch, NTag } from "naive-ui";
 import type { NetTestResult } from "@/api";
 

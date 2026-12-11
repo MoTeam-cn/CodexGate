@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NButton, NEmpty, NInput, NTag, NTooltip } from "naive-ui";
 import { computed } from "vue";
 import { compactTokens, tokenText } from "@/labels";

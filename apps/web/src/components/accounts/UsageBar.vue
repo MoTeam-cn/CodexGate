@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { computed } from "vue";
 import { NProgress } from "naive-ui";
 import { durationText, relativeText } from "@/labels";

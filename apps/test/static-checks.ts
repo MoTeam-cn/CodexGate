@@ -70,6 +70,33 @@ export async function renderStaticChecks(ok: (c: boolean, label: string) => void
     }
   }
   eq(naiveScrollbarHits.length, 0, "没给 naive 的滚动容器再挂原生滚动条" + (naiveScrollbarHits.length ? "：" + naiveScrollbarHits[0] : ""));
+  /**
+   * 引入路径：不允许出现 ../../（跨两层）。
+   * 服务端一律走 #server/*（package.json 的 imports 字段），
+   * 前端一律走 @/*（vite alias），不然文件一挪就是一片相对路径要改。
+   */
+  const importDirs = [
+    path.join(ROOT, "server"),
+    path.join(ROOT, "test"),
+    path.join(ROOT, "web", "src")
+  ];
+  const deepRel: string[] = [];
+  const walkImports = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (!/^(node_modules|dist)$/.test(e.name)) walkImports(p); continue; }
+      if (!/\.(ts|vue|mjs|js)$/.test(e.name)) continue;
+      const text = fs.readFileSync(p, "utf8");
+      text.split("\n").forEach((line, idx) => {
+        if (/(?:from|import)\s*\(?\s*["']\.\.\/\.\.\//.test(line)) {
+          deepRel.push(path.relative(ROOT, p).replace(/\\/g, "/") + ":" + (idx + 1));
+        }
+      });
+    }
+  };
+  importDirs.forEach(walkImports);
+  eq(deepRel, [], "没有跨两层的相对引入（用 #server/* 或 @/*）" + (deepRel.length ? "：" + deepRel.slice(0, 3).join(" / ") : ""));
+
   const baseCss = fs.readFileSync(path.join(styleDir, "base.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   ok(!/n-data-table-base-table-(header|body)/.test(baseCss), "没在 DataTable 内部结构上打补丁（滚动条交给 naive）");
 }

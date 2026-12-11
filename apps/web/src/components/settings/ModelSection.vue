@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NAlert, NButton, NGi, NGrid, NInput, NInputNumber, NSelect, NSpace, NTag } from "naive-ui";
 import { computed } from "vue";
 import { optionsOf } from "@/labels";

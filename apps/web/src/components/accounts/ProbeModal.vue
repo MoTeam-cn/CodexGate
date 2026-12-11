@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NAlert, NButton, NDescriptions, NDescriptionsItem, NModal, NSelect, NSpace, NTag } from "naive-ui";
 import { computed } from "vue";
 import { fmtTime, type AccountRow, type ProbeRow } from "@/api";

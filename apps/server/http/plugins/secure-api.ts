@@ -2,9 +2,9 @@ import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { raw } from "../raw.ts";
 import { applyApiHeaders, isSecureRequest } from "../headers.ts";
-import { createSecureApi } from "../../panel/secure.ts";
-import { handlePanelApi } from "../../panel/api.ts";
-import type { AppContext } from "../../context.ts";
+import { createSecureApi } from "#server/panel/secure.ts";
+import { handlePanelApi } from "#server/panel/api.ts";
+import type { AppContext } from "#server/context.ts";
 
 export interface SecureApiOptions { ctx: AppContext }
 

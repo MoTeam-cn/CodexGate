@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NAlert, NGi, NGrid, NInput, NInputNumber, NSelect, NSwitch } from "naive-ui";
 import { optionsOf } from "@/labels";
 import { SELECT_OPTIONS } from "@/composables/useSettings";

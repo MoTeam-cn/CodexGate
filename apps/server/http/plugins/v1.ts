@@ -1,21 +1,21 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { authenticate, apiKeyOf } from "../../auth.ts";
+import { authenticate, apiKeyOf } from "#server/auth.ts";
 import { sendError, sendJson } from "../respond.ts";
 import { raw } from "../raw.ts";
-import { handleResponses } from "../../routes/responses.ts";
-import { handleChat } from "../../routes/chat.ts";
-import { handleImages } from "../../routes/images.ts";
-import { handleModels } from "../../routes/models.ts";
-import { usageToday } from "../../store/keys.ts";
-import { tokenSummary } from "../../store/logs.ts";
-import { newRequestId } from "../../ids.ts";
-import { bindReqId, ensureLogged } from "../../store/reqlog.ts";
-import { insertRequestLog } from "../../store/logs.ts";
-import { nowSec } from "../../utils.ts";
-import type { AppContext } from "../../context.ts";
-import { detailFor } from "../../selfuse.ts";
+import { handleResponses } from "#server/routes/responses.ts";
+import { handleChat } from "#server/routes/chat.ts";
+import { handleImages } from "#server/routes/images.ts";
+import { handleModels } from "#server/routes/models.ts";
+import { usageToday } from "#server/store/keys.ts";
+import { tokenSummary } from "#server/store/logs.ts";
+import { newRequestId } from "#server/ids.ts";
+import { bindReqId, ensureLogged } from "#server/store/reqlog.ts";
+import { insertRequestLog } from "#server/store/logs.ts";
+import { nowSec } from "#server/utils.ts";
+import type { AppContext } from "#server/context.ts";
+import { detailFor } from "#server/selfuse.ts";
 
 export interface V1Options { ctx: AppContext }
 

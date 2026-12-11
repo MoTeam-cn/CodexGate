@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NAlert, NButton, NInput, NModal, NRadioButton, NRadioGroup, NSpace, NStep, NSteps, NTabPane, NTabs, NTag } from "naive-ui";
 import { ref } from "vue";
 import { useOAuthLogin } from "@/composables/useOAuthLogin";

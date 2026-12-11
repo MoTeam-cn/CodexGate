@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NButton, NSpace, NTag } from "naive-ui";
 import { computed } from "vue";
 import { REPO, useUpdateCheck } from "@/composables/useUpdateCheck.ts";

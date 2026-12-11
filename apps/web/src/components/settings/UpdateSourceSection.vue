@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { NInput, NInputNumber, NSpace, NSwitch } from "naive-ui";
 
 /**
