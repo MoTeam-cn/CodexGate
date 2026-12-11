@@ -1,3 +1,16 @@
+## 引入路径约定
+
+JS/TS/Vue 里**不写相对路径**，一律用别名：
+
+| 范围 | 写法 | 配置位置 |
+|---|---|---|
+| 服务端 `apps/server/**` | `#server/store/db.ts` | `apps/package.json` 的 `imports` 字段 |
+| 测试 `apps/test/**` | `#test/mock-upstream.ts`、`#server/app.ts` | 同上 |
+| 前端 `apps/web/src/**` | `@/i18n/index.ts` | `web/vite.config.ts` alias + 两份 tsconfig 的 `paths` |
+
+例外只有 CSS 的 `@import`（CSS 没有别名机制）。
+`test/static-checks.ts` 里有断言兜底：出现 `import "./x"` 或 `from "../x"` 直接测试失败。
+
 # 实现说明（v0.3：Fastify 5 插件化 + Vue 3）
 
 代码在 `apps/server`，前端在 `apps/web`，测试在 `apps/test`。

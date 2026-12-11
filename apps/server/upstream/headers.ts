@@ -1,13 +1,13 @@
-import { H, AUTH_HEADER_NAMES } from "../constants.ts";
+import { H, AUTH_HEADER_NAMES } from "#server/constants.ts";
 import {
   applyFingerprintHeaders, clientSessionId, fingerprintIds, getHeader, injectIdentity, injectProtocol,
   setHeader, stripCredentialHeaders, type HeaderPair
-} from "../guard.ts";
-import { applyFingerprintMetadata } from "../guard.ts";
-import { guardTurnStateEcho } from "../pool/turn-state.ts";
-import { accountBearer } from "../pool/credentials.ts";
-import type { Account, ApiKey, Config } from "../types.ts";
-import type { Db } from "../store/db.ts";
+} from "#server/guard.ts";
+import { applyFingerprintMetadata } from "#server/guard.ts";
+import { guardTurnStateEcho } from "#server/pool/turn-state.ts";
+import { accountBearer } from "#server/pool/credentials.ts";
+import type { Account, ApiKey, Config } from "#server/types.ts";
+import type { Db } from "#server/store/db.ts";
 
 export interface BuildHeadersInput {
   cfg: Config;

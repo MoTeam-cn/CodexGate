@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { sendJson, sendError } from "../http/respond.ts";
-import type { AppContext } from "../context.ts";
+import { sendJson, sendError } from "#server/http/respond.ts";
+import type { AppContext } from "#server/context.ts";
 
 export async function handleModels(ctx: AppContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? "/v1/models", "http://localhost");

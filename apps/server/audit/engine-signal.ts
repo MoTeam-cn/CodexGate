@@ -1,5 +1,5 @@
-import { getPath, isPlainObject, lowerHeaders } from "../utils.ts";
-import type { EngineSignal } from "../types.ts";
+import { getPath, isPlainObject, lowerHeaders } from "#server/utils.ts";
+import type { EngineSignal } from "#server/types.ts";
 
 export type SignalVerdict = "engine_ok" | "engine_missing" | "not_evaluated";
 

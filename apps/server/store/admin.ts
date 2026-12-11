@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { Db } from "./db.ts";
+import type { Db } from "#server/store/db.ts";
 
 /**
  * 面板管理员凭据。

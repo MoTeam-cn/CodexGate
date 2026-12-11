@@ -1,7 +1,7 @@
 import http2 from "node:http2";
 import { PassThrough } from "node:stream";
-import { openTlsSocket } from "../net/proxy.ts";
-import type { Config } from "../types.ts";
+import { openTlsSocket } from "#server/net/proxy.ts";
+import type { Config } from "#server/types.ts";
 
 export interface H2Call {
   status: number;

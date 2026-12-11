@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { computed, onMounted, ref } from "vue";
 import {
   NAlert, NButton, NCard, NGi, NGrid, NSkeleton, NSpace, NStatistic, NTag, NTooltip

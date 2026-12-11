@@ -1,4 +1,4 @@
-import type { Config } from "./types.ts";
+import type { Config } from "#server/types.ts";
 
 /**
  * 自用模式（SELF_USE_MODE）下，错误信息里才附上"去面板改哪个配置"这类内部指引。

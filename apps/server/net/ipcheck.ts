@@ -1,8 +1,8 @@
 
 import net from "node:net";
-import { requestBuffer } from "./request.ts";
-import { parseProxyUrl } from "./proxy.ts";
-import type { Config } from "../types.ts";
+import { requestBuffer } from "#server/net/request.ts";
+import { parseProxyUrl } from "#server/net/proxy.ts";
+import type { Config } from "#server/types.ts";
 
 export interface TraceInfo {
   ip: string;

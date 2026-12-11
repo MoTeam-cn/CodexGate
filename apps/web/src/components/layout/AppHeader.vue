@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NButton, NDropdown, NMenu, NSpin, NTag, NTooltip } from "naive-ui";
-import UpdateBadge from "./UpdateBadge.vue";
+import UpdateBadge from "@/components/layout/UpdateBadge.vue";
 import { useNetActivity } from "@/composables/useNetActivity";
 import { useI18n, tSrc } from "@/i18n/index.ts";
 

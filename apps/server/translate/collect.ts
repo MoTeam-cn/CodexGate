@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
-import { decodeStream, readDecoded } from "../upstream/decode.ts";
-import { isContentDelta } from "../ttft.ts";
+import { decodeStream, readDecoded } from "#server/upstream/decode.ts";
+import { isContentDelta } from "#server/ttft.ts";
 
 /**
  * 把 Responses 的 SSE 流聚合成一份完整响应。

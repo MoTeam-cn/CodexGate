@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { nowSec } from "../utils.ts";
+import { nowSec } from "#server/utils.ts";
 
 /**
  * 面板里的"耗时动作"任务表。

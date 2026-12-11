@@ -1,4 +1,4 @@
-import { tSrc } from "../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { computed, ref } from "vue";
 import { models as modelsApi, type AccountRow, type ModelInfo, type ProbeRow } from "@/api.ts";
 import { useBusy } from "@/busy.ts";

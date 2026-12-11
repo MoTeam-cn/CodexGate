@@ -3,12 +3,12 @@ import http from "node:http";
 import { URL } from "node:url";
 import {
   OAUTH_AUTHORIZE_URL, OAUTH_CALLBACK_PATH, OAUTH_CLIENT_ID, OAUTH_TOKEN_URL, OAUTH_REVOKE_URL
-} from "./constants.ts";
-import { base64url, decodeJwtPayload, sha256 } from "./utils.ts";
-import { requestBuffer } from "./net/request.ts";
-import { createDirectAgent, createUpstreamAgent } from "./net/proxy.ts";
-import type { Config } from "./types.ts";
-import type { Logger } from "./logger.ts";
+} from "#server/constants.ts";
+import { base64url, decodeJwtPayload, sha256 } from "#server/utils.ts";
+import { requestBuffer } from "#server/net/request.ts";
+import { createDirectAgent, createUpstreamAgent } from "#server/net/proxy.ts";
+import type { Config } from "#server/types.ts";
+import type { Logger } from "#server/logger.ts";
 
 export interface IdTokenInfo {
   /** 账号昵称（id_token 的 name/given_name），没有才退回邮箱 */

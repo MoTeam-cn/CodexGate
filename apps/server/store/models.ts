@@ -1,5 +1,5 @@
-import { run } from "./db.ts";
-import type { Db } from "./db.ts";
+import { run } from "#server/store/db.ts";
+import type { Db } from "#server/store/db.ts";
 
 /**
  * 每账号一份模型快照（不同套餐可见的模型不一样，全局只存一份会互相覆盖）。

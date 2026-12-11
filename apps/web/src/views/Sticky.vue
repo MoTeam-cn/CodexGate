@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { tableScrollX } from "@/table.ts";
 import { h, onMounted, ref } from "vue";
 import { NAlert, NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, type DataTableColumns } from "naive-ui";

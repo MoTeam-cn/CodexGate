@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
-import { H, CODEX_ACCEPT_ENCODING } from "../constants.ts";
-import { getHeader, setHeader, type HeaderPair } from "../guard.ts";
-import type { HeaderMode } from "../types.ts";
+import { H, CODEX_ACCEPT_ENCODING } from "#server/constants.ts";
+import { getHeader, setHeader, type HeaderPair } from "#server/guard.ts";
+import type { HeaderMode } from "#server/types.ts";
 
 /**
  * 上游请求头白名单：真 Codex 只会发这些。

@@ -1,5 +1,5 @@
-import { ERR } from "../constants.ts";
-import { lowerHeaders } from "../utils.ts";
+import { ERR } from "#server/constants.ts";
+import { lowerHeaders } from "#server/utils.ts";
 
 export type FailKind =
   | "auth" | "cloudflare" | "workspace" | "usage_limit" | "quota" | "rate_limit"

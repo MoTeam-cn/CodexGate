@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tSrc } from "../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { h, onMounted, onUnmounted, ref } from "vue";
 import { NButton, NCard, NDataTable, NEmpty, NSpace, NSpin, NSwitch, NTag, type DataTableColumns } from "naive-ui";
 import { call, fmtTime } from "@/api";

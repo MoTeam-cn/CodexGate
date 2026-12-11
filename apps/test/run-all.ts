@@ -3,29 +3,29 @@ import fs from "node:fs";
 import { spawnSync as spawnSync2 } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { startMock, startMock as startMock2 } from "./mock-upstream.ts";
-import { createApp } from "../server/app.ts";
-import { modelVerdict, normalizeModelName, usageFromResponseBody, ModelAudit } from "../server/audit/model-audit.ts";
-import { evaluateEngine } from "../server/audit/engine-signal.ts";
-import { classifyFailure, sealUntil, cooldownSeconds, shouldFailover } from "../server/pool/exhaustion.ts";
-import { chatToResponses } from "../server/translate/chat-to-responses.ts";
-import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "../server/translate/reasoning.ts";
-import { checkIdentity, injectProtocol, type HeaderPair } from "../server/guard.ts";
-import { parseProxyUrl } from "../server/net/proxy.ts";
-import { loadConfig } from "../server/config.ts";
-import { buildAuthorizeUrl, friendlyOAuthError, parseIdToken } from "../server/oauth.ts";
-import { HOT_KEYS, RESTART_KEYS, isHotKey, ensureConfigFile, loadConfigFile, writeHotValueToFile } from "../server/config-file.ts";
-import { requestBuffer } from "../server/net/request.ts";
-import { parseUsageSnapshot } from "../server/pool/usage.ts";
-import { saveAccountModels } from "../server/store/models.ts";
-import { openDb as openDb2 } from "../server/store/db.ts";
-import { createAccount as createAccount2 } from "../server/store/accounts.ts";
-import { ModelsService } from "../server/models.ts";
-import { RUSTLS_CIPHERS, RUSTLS_ECDH_GROUPS, RUSTLS_SIGALGS, RUSTLS_ALPN, CODEX_CLI_VERSION, CODEX_ACCEPT_ENCODING } from "../server/constants.ts";
-import { renderStaticChecks } from "./static-checks.ts";
-import { normalizeBody, normalizeHeaders, promptFingerprint } from "../server/upstream/normalize.ts";
-import { parseTrace } from "../server/net/ipcheck.ts";
-import type { HeaderPair } from "../server/guard.ts";
+import { startMock, startMock as startMock2 } from "#test/mock-upstream.ts";
+import { createApp } from "#server/app.ts";
+import { modelVerdict, normalizeModelName, usageFromResponseBody, ModelAudit } from "#server/audit/model-audit.ts";
+import { evaluateEngine } from "#server/audit/engine-signal.ts";
+import { classifyFailure, sealUntil, cooldownSeconds, shouldFailover } from "#server/pool/exhaustion.ts";
+import { chatToResponses } from "#server/translate/chat-to-responses.ts";
+import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "#server/translate/reasoning.ts";
+import { checkIdentity, injectProtocol, type HeaderPair } from "#server/guard.ts";
+import { parseProxyUrl } from "#server/net/proxy.ts";
+import { loadConfig } from "#server/config.ts";
+import { buildAuthorizeUrl, friendlyOAuthError, parseIdToken } from "#server/oauth.ts";
+import { HOT_KEYS, RESTART_KEYS, isHotKey, ensureConfigFile, loadConfigFile, writeHotValueToFile } from "#server/config-file.ts";
+import { requestBuffer } from "#server/net/request.ts";
+import { parseUsageSnapshot } from "#server/pool/usage.ts";
+import { saveAccountModels } from "#server/store/models.ts";
+import { openDb as openDb2 } from "#server/store/db.ts";
+import { createAccount as createAccount2 } from "#server/store/accounts.ts";
+import { ModelsService } from "#server/models.ts";
+import { RUSTLS_CIPHERS, RUSTLS_ECDH_GROUPS, RUSTLS_SIGALGS, RUSTLS_ALPN, CODEX_CLI_VERSION, CODEX_ACCEPT_ENCODING } from "#server/constants.ts";
+import { renderStaticChecks } from "#test/static-checks.ts";
+import { normalizeBody, normalizeHeaders, promptFingerprint } from "#server/upstream/normalize.ts";
+import { parseTrace } from "#server/net/ipcheck.ts";
+import type { HeaderPair } from "#server/guard.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TMPBASE = path.join(ROOT, ".tmp");
@@ -50,7 +50,7 @@ function eq(a: unknown, b: unknown, label: string): void {
 async function unitTests(): Promise<void> {
   console.log("\n[static] 前端未导入标识符检查");
   {
-    const { checkWebImports } = await import("./web-imports.ts");
+    const { checkWebImports } = await import("#test/web-imports.ts");
     const r3 = checkWebImports(path.join(ROOT, "web", "src"));
     ok(r3.problems.length === 0, "前端没有『用了但没 import』的标识符（" + r3.checked + " 个文件）" + (r3.problems.length ? "：" + r3.problems.slice(0, 3).join("；") : ""));
   }
@@ -78,10 +78,10 @@ async function unitTests(): Promise<void> {
 
   console.log("\n[unit] 更新检查（通用逻辑 + 服务端 + 前端）");
   {
-    const { VERSION } = await import("../server/version.ts");
+    const { VERSION } = await import("#server/version.ts");
     ok(/^\d+\.\d+\.\d+/.test(VERSION), "后端版本号来自 package.json：" + VERSION);
 
-    const up = await import("../web/src/composables/useUpdateCheck.ts");
+    const up = await import("@/composables/useUpdateCheck.ts");
     eq(up.parseVersion("v0.4.1"), [0, 4, 1], "版本字符串解析（去 v 前缀）");
     eq(up.parseVersion("0.4.0-beta.2"), [0, 4, 0], "预发布后缀不参与比较");
     ok(up.isNewer("0.4.0", "0.3.9"), "0.4.0 比 0.3.9 新");
@@ -92,7 +92,7 @@ async function unitTests(): Promise<void> {
     eq(up.parseVersion("codexgate-v0.5.1"), [0, 5, 1], "自定义前缀同样处理");
 
     /* ---- 服务端检查：走配置的镜像源，缓存/force/404/限流/连不上 ---- */
-    const { checkUpdate, resetUpdateCache } = await import("../server/update/check.ts");
+    const { checkUpdate, resetUpdateCache } = await import("#server/update/check.ts");
 
     const ghOk = await startMock2({ github: "ok" });
     const cfgUp = loadConfig({ UPSTREAM_BASE: ghOk.url, UPSTREAM_PROXY: "", UPDATE_API_BASE: ghOk.url, UPDATE_REPO: "mock/repo", IP_CHECK: "off" });
@@ -138,7 +138,7 @@ async function unitTests(): Promise<void> {
       removeItem: (k: string) => void store.delete(k)
     };
 
-    const apiMod = await import("../web/src/api.ts");
+    const apiMod = await import("@/api.ts");
     let serverCalls = 0;
     apiMod.setTransport(async (payload: any) => {
       serverCalls++;
@@ -181,7 +181,7 @@ async function unitTests(): Promise<void> {
     ok(!up.useUpdateCheck().hasUpdate.value, "失败时不亮「可更新」标记");
 
     /* release 说明渲染：标题/列表/粗体/代码/链接，并且必须转义 */
-    const { renderMarkdown } = await import("../web/src/util/md.ts");
+    const { renderMarkdown } = await import("@/util/md.ts");
     const html = renderMarkdown("## 标题\n\n- 一条 **重点** 说明\n- 带 `code` 的\n\n[链接](https://example.com)\n");
     ok(html.includes("<h3>标题</h3>"), "release 说明渲染：标题");
     ok(html.includes("<ul>") && html.includes("<li>一条 <strong>重点</strong> 说明</li>"), "release 说明渲染：列表 + 粗体");
@@ -212,9 +212,9 @@ async function unitTests(): Promise<void> {
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k)
     };
-    const i18n = await import("../web/src/i18n/index.ts");
-    const zh = (await import("../web/src/i18n/zh.ts")).zh;
-    const en = (await import("../web/src/i18n/en.ts")).en;
+    const i18n = await import("@/i18n/index.ts");
+    const zh = (await import("@/i18n/zh.ts")).zh;
+    const en = (await import("@/i18n/en.ts")).en;
 
     const zhKeys = Object.keys(zh);
     const enKeys = Object.keys(en);
@@ -291,7 +291,7 @@ async function unitTests(): Promise<void> {
       }
       eq(noImport, [], "用了 tSrc 的文件都导入了 tSrc" + (noImport.length ? "：" + noImport.join(" / ") : ""));
 
-      const { SRC_EN } = await import("../web/src/i18n/src-en.ts");
+      const { SRC_EN } = await import("@/i18n/src-en.ts");
       const missing = [...used].filter((s) => SRC_EN[s] === undefined);
       eq(bare, [], "源码里没有绕过 tSrc 的中文字面量" + (bare.length ? "：" + bare.slice(0, 3).join(" / ") : ""));
       eq(missing, [], "tSrc 的文案都有英文译文" + (missing.length ? "：" + missing.slice(0, 3).join(" / ") : ""));
@@ -312,7 +312,7 @@ async function unitTests(): Promise<void> {
     eq(i18n.coverage("zh").pct, 100, "中文覆盖率 100%");
 
     /* labels.ts 跟着语言走 */
-    const labels = await import("../web/src/labels.ts");
+    const labels = await import("@/labels.ts");
     i18n.setLocale("en");
     eq(labels.statusOf("active").text, en["status.active"], "状态标签跟随语言");
     eq(labels.planText("free"), en["plan.free"], "套餐标签跟随语言");
@@ -329,8 +329,8 @@ async function unitTests(): Promise<void> {
 
   console.log("\n[unit] 非流式聚合与参数剥离");
   {
-    const { normalizeBody, stripUnsupported } = await import("../server/upstream/normalize.ts");
-    const { buildResponseFromEvents } = await import("../server/translate/collect.ts");
+    const { normalizeBody, stripUnsupported } = await import("#server/upstream/normalize.ts");
+    const { buildResponseFromEvents } = await import("#server/translate/collect.ts");
 
     /* 上游只认流式 + 不认采样参数：normalizeBody 必须把这两件事做掉 */
     const n1 = normalizeBody(
@@ -378,8 +378,8 @@ async function unitTests(): Promise<void> {
 
   console.log("\n[unit] 令牌自动刷新（tokenInfo / needsRefresh）");
   {
-    const { tokenInfo } = await import("../server/pool/credentials.ts");
-    const { jwtExp } = await import("../server/utils.ts");
+    const { tokenInfo } = await import("#server/pool/credentials.ts");
+    const { jwtExp } = await import("#server/utils.ts");
 
     /* 造一个带 exp 的假 JWT（只需要 payload 段可解析） */
     const fakeJwt = (expSec: number) => {
@@ -413,8 +413,8 @@ async function unitTests(): Promise<void> {
     eq(tokenInfo({ ...base, accessToken: "not-a-jwt" } as any, 300, now).state, "ok", "解析不出 exp 但能刷新 → 不报警");
 
     /* needsRefresh：只有快过期/过期才刷 */
-    const { CredentialManager } = await import("../server/pool/credentials.ts");
-    const { loadConfig } = await import("../server/config.ts");
+    const { CredentialManager } = await import("#server/pool/credentials.ts");
+    const { loadConfig } = await import("#server/config.ts");
     const mgr = new CredentialManager({} as any, loadConfig({ TOKEN_REFRESH_LEAD_SEC: "300" }), { info() {}, warn() {}, error() {} } as any);
     ok(!mgr.needsRefresh({ ...base, accessToken: fakeJwt(now + 3600) } as any), "剩余充足时不刷");
     ok(mgr.needsRefresh({ ...base, accessToken: fakeJwt(now + 60) } as any), "剩余 < lead 时刷");
@@ -426,7 +426,7 @@ async function unitTests(): Promise<void> {
   console.log("\n[unit] 落盘加密（vault）");
   {
     const dir = mkTmp("vault-");
-    const { sealString, openString, sealNullable, openNullable, forgetMasterKey } = await import("../server/crypto/vault.ts");
+    const { sealString, openString, sealNullable, openNullable, forgetMasterKey } = await import("#server/crypto/vault.ts");
     const sealed = sealString(dir, "sk-secret-token", "accounts:1:access_token");
     ok(sealed.startsWith("enc1:"), "密文带版本前缀");
     ok(!sealed.includes("sk-secret-token"), "密文里看不到明文");
@@ -449,7 +449,7 @@ async function unitTests(): Promise<void> {
   {
     const dir = mkTmp("admin-");
     const db = openDb2(dir);
-    const { isInitialized, setAdminPassword, verifyAdminPassword, issueTicket, checkTicket, revokeAllTickets, resetAdmin, ticketCount } = await import("../server/store/admin.ts");
+    const { isInitialized, setAdminPassword, verifyAdminPassword, issueTicket, checkTicket, revokeAllTickets, resetAdmin, ticketCount } = await import("#server/store/admin.ts");
     ok(!isInitialized(db), "初始状态未初始化");
     setAdminPassword(db, "hunter2hunter2");
     ok(isInitialized(db), "设口令后已初始化");
@@ -471,7 +471,7 @@ async function unitTests(): Promise<void> {
   console.log("\n[unit] 面板加密通道（ECDH + HKDF + AES-GCM）");
   {
     const dir = mkTmp("hs-");
-    const { beginHandshake, completeHandshake, getSession, sealForSession, openFromSession, identityFingerprint, resetHandshakeState } = await import("../server/crypto/handshake.ts");
+    const { beginHandshake, completeHandshake, getSession, sealForSession, openFromSession, identityFingerprint, resetHandshakeState } = await import("#server/crypto/handshake.ts");
     const hs = beginHandshake(dir);
     ok(hs.sid.length > 10 && hs.ephemeralPub.length > 40, "拿到 sid 与临时公钥");
     ok(identityFingerprint(dir).includes(" "), "身份指纹按 4 位分组便于核对");
@@ -507,7 +507,7 @@ async function unitTests(): Promise<void> {
     const cfg = loadConfig({ UPSTREAM_BASE: mock.url, UPSTREAM_PROXY: "", IP_CHECK: "off" });
     const db = openDb2(dir);
     const acc = createAccount2(db, { name: "img", authMode: "api_key", apiKey: "sk-img" });
-    const { probeImage } = await import("../server/audit/image-probe.ts");
+    const { probeImage } = await import("#server/audit/image-probe.ts");
     const good = await probeImage(cfg, acc, "gpt-image-1");
     ok(good.ok, "生图自检通过（模型 id 正确 + 图片可解码）");
     eq(good.format, "png", "嗅探出 png");
@@ -541,7 +541,7 @@ async function unitTests(): Promise<void> {
 
   console.log("\n[unit] 重置倒计时与本地时区");
   {
-    const L = await import("../web/src/labels.ts");
+    const L = await import("@/labels.ts");
     const now = 1796100000;
     eq(L.resetText(now + 6 * 86400 + 9 * 3600, now), "6.4 天后", "倒计时按天显示");
     eq(L.resetText(now + 3600 * 3, now), "3 小时后", "倒计时按小时显示");
@@ -556,7 +556,7 @@ async function unitTests(): Promise<void> {
 
   console.log("\n[unit] 操作列宽度自适应（空间够就平铺，不够才折叠）");
   {
-    const { accountColumns } = await import("../web/src/columns/accounts.ts");
+    const { accountColumns } = await import("@/columns/accounts.ts");
     const noop = () => {};
     const h2 = {
       isBusy: () => false, onDetail: noop, onProbe: noop, onUsage: noop,
@@ -576,8 +576,8 @@ async function unitTests(): Promise<void> {
     const g: any = globalThis;
     const oldStorage = g.localStorage;
     g.localStorage = { getItem: () => "t", setItem: () => {}, removeItem: () => {} };
-    const net = await import("../web/src/composables/useNetActivity.ts");
-    const api = await import("../web/src/api.ts");
+    const net = await import("@/composables/useNetActivity.ts");
+    const api = await import("@/api.ts");
     /* 传输层注入：不跑真加密，只测请求计数 */
     api.setTransport(async () => ({ ok: true }));
     const n = net.useNetActivity();
@@ -610,7 +610,7 @@ async function unitTests(): Promise<void> {
       fetchedAt: 1796105000, source: "account"
     };
     const seen: string[] = [];
-    const apiMod = await import("../web/src/api.ts");
+    const apiMod = await import("@/api.ts");
     apiMod.setTransport(async (payload: any) => {
       const body = payload.body ?? {};
       seen.push(payload.action + (body.model ? " [" + body.model + "]" : ""));
@@ -621,7 +621,7 @@ async function unitTests(): Promise<void> {
       if (payload.action === "models") return modelsBody;
       return { ok: true };
     });
-    const { useProbe } = await import("../web/src/composables/useProbe.ts");
+    const { useProbe } = await import("@/composables/useProbe.ts");
     const p = useProbe(() => {});
     await p.openFor({ id: 1, name: "a", status: "active", authMode: "oauth" } as any);
     eq(p.models.value.length, 12, "模型清单拉全（12 个）");
@@ -677,7 +677,7 @@ async function unitTests(): Promise<void> {
     db2.raw.close();
   console.log("\n[unit] 日志统计（时长 / 首字 / 速度 / token 口径）");
   {
-    const { fmtDuration, fmtSpeed } = await import("../web/src/format.ts");
+    const { fmtDuration, fmtSpeed } = await import("@/format.ts");
     eq(fmtDuration(0), "—", "0 当成没测到");
     eq(fmtDuration(null), "—", "null 给破折号");
     eq(fmtDuration(820), "820ms", "不到 1 秒用毫秒");
@@ -693,7 +693,7 @@ async function unitTests(): Promise<void> {
     eq(fmtSpeed(2000, 21000, 1000), "100 tok/s", "大于 100 时不带小数");
 
     /* token 口径：三种协议的字段名都要认 */
-    const { usageFromResponseBody } = await import("../server/audit/model-audit.ts");
+    const { usageFromResponseBody } = await import("#server/audit/model-audit.ts");
     const resp = usageFromResponseBody({ usage: { input_tokens: 1200, input_tokens_details: { cached_tokens: 1024, cache_write_tokens: 64 }, output_tokens: 300, output_tokens_details: { reasoning_tokens: 128 }, total_tokens: 1500 } });
     eq(resp.inputTokens, 1200, "Responses：input_tokens 直取（已含缓存）");
     eq(resp.cachedInputTokens, 1024, "Responses：cached_tokens 是子集");
@@ -791,8 +791,8 @@ async function unitTests(): Promise<void> {
 
   console.log("[unit] 自用模式与账号查重");
   {
-    const { loadConfig } = await import("../server/config.ts");
-    const { hintFor, detailFor } = await import("../server/selfuse.ts");
+    const { loadConfig } = await import("#server/config.ts");
+    const { hintFor, detailFor } = await import("#server/selfuse.ts");
 
     const off = loadConfig({ SELF_USE_MODE: "off" });
     const on = loadConfig({ SELF_USE_MODE: "on" });
@@ -803,8 +803,8 @@ async function unitTests(): Promise<void> {
     eq(detailFor(on, "去面板改 streamPolicy", "服务暂不可用"), "去面板改 streamPolicy", "自用时给详细指引");
 
     /* 账号查重：同工作区（account_id 相同）但不同用户必须算两个账号 */
-    const { openDb } = await import("../server/store/db.ts");
-    const { createAccount, findSameOauthAccount } = await import("../server/store/accounts.ts");
+    const { openDb } = await import("#server/store/db.ts");
+    const { createAccount, findSameOauthAccount } = await import("#server/store/accounts.ts");
     const fs2 = await import("node:fs");
     const path2 = await import("node:path");
     const dir = path2.join(TMPBASE, "dedupe-" + Date.now());
@@ -821,8 +821,8 @@ async function unitTests(): Promise<void> {
   {
     const fs4 = await import("node:fs");
     const path4 = await import("node:path");
-    const { openDb } = await import("../server/store/db.ts");
-    const { insertRequestLog, queryRequestLogs, hasLogFor } = await import("../server/store/logs.ts");
+    const { openDb } = await import("#server/store/db.ts");
+    const { insertRequestLog, queryRequestLogs, hasLogFor } = await import("#server/store/logs.ts");
     const dir = path4.join(TMPBASE, "logdedupe-" + Date.now());
     fs4.mkdirSync(dir, { recursive: true });
     const db = openDb(dir);
@@ -842,7 +842,7 @@ async function unitTests(): Promise<void> {
 
   console.log("[unit] 上游错误信息拆壳");
   {
-    const { classifyFailure } = await import("../server/pool/exhaustion.ts");
+    const { classifyFailure } = await import("#server/pool/exhaustion.ts");
 
     const f1 = classifyFailure(400, JSON.stringify({ detail: "Unsupported parameter: temperature" }), {});
     eq(f1.kind, "client", "400 + detail → client");
@@ -1020,7 +1020,7 @@ async function smokeTests(): Promise<void> {
       LOG_LEVEL: "error", PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999"
     });
     const base = "http://" + (await app.listen(0, "127.0.0.1"));
-    const { PanelClient } = await import("./panel-client.ts");
+    const { PanelClient } = await import("#test/panel-client.ts");
 
     /* 1) 旧接口在没令牌时必须是 401 */
     const legacy = await fetch(base + "/panel/api?action=overview");
@@ -1224,7 +1224,7 @@ async function smokeTests(): Promise<void> {
 
     /* 11) 非安全上下文（http://192.168.x.x）没有 crypto.subtle：验证纯 JS 兜底能完整跑通 */
     {
-      const noble = await import("../web/src/crypto/noble-fallback.ts");
+      const noble = await import("@/crypto/noble-fallback.ts");
       const enc2 = new TextEncoder();
       const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
       const unb64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"));

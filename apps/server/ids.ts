@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { deriveHex } from "./utils.ts";
+import { deriveHex } from "#server/utils.ts";
 
 /** 请求 ID：req_ + 26 位 base64url（沿用 ClaudeGate 的形状，便于两端日志对齐） */
 export function newRequestId(): string {

@@ -3,12 +3,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
-import { sendError } from "./respond.ts";
-import { applyApiHeaders, applyHtmlHeaders, isSecureRequest } from "./headers.ts";
-import v1Plugin from "./plugins/v1.ts";
-import secureApiPlugin from "./plugins/secure-api.ts";
-import panelStaticPlugin from "./plugins/panel-static.ts";
-import type { AppContext } from "../context.ts";
+import { sendError } from "#server/http/respond.ts";
+import { applyApiHeaders, applyHtmlHeaders, isSecureRequest } from "#server/http/headers.ts";
+import v1Plugin from "#server/http/plugins/v1.ts";
+import secureApiPlugin from "#server/http/plugins/secure-api.ts";
+import panelStaticPlugin from "#server/http/plugins/panel-static.ts";
+import type { AppContext } from "#server/context.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(HERE, "../../web/dist");

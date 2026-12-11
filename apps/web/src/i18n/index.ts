@@ -1,8 +1,8 @@
 import { computed } from "vue";
 import { createI18n } from "vue-i18n";
-import { en } from "./en.ts";
-import { SRC_EN } from "./src-en.ts";
-import { zh } from "./zh.ts";
+import { en } from "@/i18n/en.ts";
+import { SRC_EN } from "@/i18n/src-en.ts";
+import { zh } from "@/i18n/zh.ts";
 
 /**
  * 多语言：vue-i18n 驱动（composition 模式，不用 legacy API）。

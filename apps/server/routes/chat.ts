@@ -1,24 +1,24 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { sessionKeyOf } from "../ids.ts";
-import { takeReqId } from "../store/reqlog.ts";
-import { readJson } from "../http/body.ts";
-import { sendError, sendJson } from "../http/respond.ts";
-import { buildOutboundHeaders, pairsToObject } from "../upstream/headers.ts";
-import { callUpstream, readBody } from "../upstream/request.ts";
-import { readDecoded } from "../upstream/decode.ts";
-import { responsesUrlForBase } from "../oauth.ts";
-import { rawHeaderPairs, nowSec, truncate, headerValue } from "../utils.ts";
-import { classifyFailure } from "../pool/exhaustion.ts";
-import { chatToResponses } from "../translate/chat-to-responses.ts";
-import { collectResponseSse } from "../translate/collect.ts";
-import { stripUnsupported } from "../upstream/normalize.ts";
-import { hintFor } from "../selfuse.ts";
-import { isContentDelta } from "../ttft.ts";
-import { translateFrame, responseToChat, newState } from "../translate/responses-to-chat.ts";
-import { ModelAudit, modelVerdict, usageFromResponseBody } from "../audit/model-audit.ts";
-import { addKeyUsage, insertRequestLog } from "../store/logs.ts";
-import { today } from "../store/keys.ts";
-import type { AppContext } from "../context.ts";
+import { sessionKeyOf } from "#server/ids.ts";
+import { takeReqId } from "#server/store/reqlog.ts";
+import { readJson } from "#server/http/body.ts";
+import { sendError, sendJson } from "#server/http/respond.ts";
+import { buildOutboundHeaders, pairsToObject } from "#server/upstream/headers.ts";
+import { callUpstream, readBody } from "#server/upstream/request.ts";
+import { readDecoded } from "#server/upstream/decode.ts";
+import { responsesUrlForBase } from "#server/oauth.ts";
+import { rawHeaderPairs, nowSec, truncate, headerValue } from "#server/utils.ts";
+import { classifyFailure } from "#server/pool/exhaustion.ts";
+import { chatToResponses } from "#server/translate/chat-to-responses.ts";
+import { collectResponseSse } from "#server/translate/collect.ts";
+import { stripUnsupported } from "#server/upstream/normalize.ts";
+import { hintFor } from "#server/selfuse.ts";
+import { isContentDelta } from "#server/ttft.ts";
+import { translateFrame, responseToChat, newState } from "#server/translate/responses-to-chat.ts";
+import { ModelAudit, modelVerdict, usageFromResponseBody } from "#server/audit/model-audit.ts";
+import { addKeyUsage, insertRequestLog } from "#server/store/logs.ts";
+import { today } from "#server/store/keys.ts";
+import type { AppContext } from "#server/context.ts";
 
 /** /v1/chat/completions：给只认 chat 协议的客户端用；内部一律走 Responses */
 export async function handleChat(ctx: AppContext, req: IncomingMessage, res: ServerResponse, auth: any): Promise<void> {

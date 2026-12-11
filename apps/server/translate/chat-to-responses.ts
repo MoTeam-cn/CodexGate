@@ -1,4 +1,4 @@
-import { deriveHex } from "../utils.ts";
+import { deriveHex } from "#server/utils.ts";
 
 function textOf(content: any): string {
   if (typeof content === "string") return content;

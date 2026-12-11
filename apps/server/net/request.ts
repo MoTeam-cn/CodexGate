@@ -1,9 +1,9 @@
 import http from "node:http";
 import https from "node:https";
 import type { Agent } from "node:https";
-import type { Config } from "../types.ts";
-import { createDirectAgent, createUpstreamAgent } from "./proxy.ts";
-import { H2SetupError, h2Enabled, requestBufferH2 } from "../upstream/h2.ts";
+import type { Config } from "#server/types.ts";
+import { createDirectAgent, createUpstreamAgent } from "#server/net/proxy.ts";
+import { H2SetupError, h2Enabled, requestBufferH2 } from "#server/upstream/h2.ts";
 
 export interface SimpleResponse {
   status: number;

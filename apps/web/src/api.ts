@@ -1,4 +1,4 @@
-import { tSrc } from "./i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { netBegin, netEnd } from "@/composables/useNetActivity.ts";
 import { locale } from "@/i18n/index.ts";
 import { ChannelError, authApi, dropChannel, ensureChannel, forgetPin, getBackend, getFingerprint, getPinnedFingerprint, getTicket, secureCall, setTicket, setTransport } from "@/crypto/channel.ts";

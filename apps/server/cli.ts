@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { configFilePath, loadConfigFile } from "./config-file.ts";
-import { loadConfig } from "./config.ts";
-import { openDb } from "./store/db.ts";
-import { isInitialized, resetAdmin, revokeAllTickets, setAdminPassword, ticketCount } from "./store/admin.ts";
-import { resetHandshakeState, identityFingerprint } from "./crypto/handshake.ts";
-import { forgetMasterKey } from "./crypto/vault.ts";
+import { configFilePath, loadConfigFile } from "#server/config-file.ts";
+import { loadConfig } from "#server/config.ts";
+import { openDb } from "#server/store/db.ts";
+import { isInitialized, resetAdmin, revokeAllTickets, setAdminPassword, ticketCount } from "#server/store/admin.ts";
+import { resetHandshakeState, identityFingerprint } from "#server/crypto/handshake.ts";
+import { forgetMasterKey } from "#server/crypto/vault.ts";
 
 /**
  * 命令行运维（面板口令是单向哈希，忘了只能走这里）：

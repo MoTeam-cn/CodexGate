@@ -14,7 +14,13 @@
     "skipLibCheck": true,
     "types": [
       "node"
-    ]
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "./web/src/*"
+      ]
+    }
   },
   "include": [
     "server/**/*.ts",

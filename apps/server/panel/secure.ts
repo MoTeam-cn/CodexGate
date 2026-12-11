@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readJson } from "../http/body.ts";
-import { sendError, sendJson } from "../http/respond.ts";
-import { handlePanelApi } from "./api.ts";
-import { beginHandshake, completeHandshake, getSession, markAuthed, openFromSession, sealForSession, identityFingerprint } from "../crypto/handshake.ts";
-import { checkTicket, isInitialized, issueTicket, revokeAllTickets, revokeTicket, setAdminPassword, verifyAdminPassword } from "../store/admin.ts";
-import type { AppContext } from "../context.ts";
-import { VERSION } from "../version.ts";
+import { readJson } from "#server/http/body.ts";
+import { sendError, sendJson } from "#server/http/respond.ts";
+import { handlePanelApi } from "#server/panel/api.ts";
+import { beginHandshake, completeHandshake, getSession, markAuthed, openFromSession, sealForSession, identityFingerprint } from "#server/crypto/handshake.ts";
+import { checkTicket, isInitialized, issueTicket, revokeAllTickets, revokeTicket, setAdminPassword, verifyAdminPassword } from "#server/store/admin.ts";
+import type { AppContext } from "#server/context.ts";
+import { VERSION } from "#server/version.ts";
 
 /**
  * 面板安全通道：

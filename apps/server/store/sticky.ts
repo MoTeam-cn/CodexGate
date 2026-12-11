@@ -1,5 +1,5 @@
-import { all, get, run, type Db } from "./db.ts";
-import { nowSec } from "../utils.ts";
+import { all, get, run, type Db } from "#server/store/db.ts";
+import { nowSec } from "#server/utils.ts";
 
 export interface Binding {
   sessionKey: string;

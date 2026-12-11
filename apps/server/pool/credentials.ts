@@ -1,9 +1,9 @@
-import { getAccount, updateAccountTokens, recordError, setAccountStatus } from "../store/accounts.ts";
-import { refreshAccessToken, parseIdToken } from "../oauth.ts";
-import { jwtExp, nowSec } from "../utils.ts";
-import type { Account, Config } from "../types.ts";
-import type { Db } from "../store/db.ts";
-import type { Logger } from "../logger.ts";
+import { getAccount, updateAccountTokens, recordError, setAccountStatus } from "#server/store/accounts.ts";
+import { refreshAccessToken, parseIdToken } from "#server/oauth.ts";
+import { jwtExp, nowSec } from "#server/utils.ts";
+import type { Account, Config } from "#server/types.ts";
+import type { Db } from "#server/store/db.ts";
+import type { Logger } from "#server/logger.ts";
 
 /**
  * 令牌健康快照（面板显示用）。

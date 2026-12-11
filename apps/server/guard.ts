@@ -1,6 +1,6 @@
-import { H, HOP_BY_HOP, AUTH_HEADER_NAMES, DEFAULT_ORIGINATOR } from "./constants.ts";
-import { deriveHex, lowerHeaders } from "./utils.ts";
-import type { Account, ApiKey, Config } from "./types.ts";
+import { H, HOP_BY_HOP, AUTH_HEADER_NAMES, DEFAULT_ORIGINATOR } from "#server/constants.ts";
+import { deriveHex, lowerHeaders } from "#server/utils.ts";
+import type { Account, ApiKey, Config } from "#server/types.ts";
 
 export interface HeaderPair { name: string; value: string }
 

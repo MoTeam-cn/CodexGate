@@ -1,4 +1,4 @@
-import { get, run, type Db } from "./db.ts";
+import { get, run, type Db } from "#server/store/db.ts";
 
 export function getSetting(db: Db, k: string): string | null {
   const r = get<{ v: string }>(db, "SELECT v FROM settings WHERE k = ?", k);

@@ -1,4 +1,4 @@
-import { tSrc } from "../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { computed, onUnmounted, ref } from "vue";
 import { call, oauth, type OAuthResult } from "@/api.ts";
 import { copyText, errText, notify, toast } from "@/ui.ts";

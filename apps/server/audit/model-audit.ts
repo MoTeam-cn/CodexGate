@@ -1,4 +1,4 @@
-import { MODEL_VARIANT_SUFFIXES } from "../constants.ts";
+import { MODEL_VARIANT_SUFFIXES } from "#server/constants.ts";
 
 /** 别名归一：小写、去 -latest、去日期后缀。只服务审计比对，不参与路由 */
 export function normalizeModelName(model: string): string {

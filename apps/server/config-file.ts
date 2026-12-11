@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import type { Config } from "./types.ts";
+import type { Config } from "#server/types.ts";
 
 /**
  * 配置分两类：

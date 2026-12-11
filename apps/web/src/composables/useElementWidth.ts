@@ -1,4 +1,4 @@
-import { tSrc } from "../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { onUnmounted, ref, watch, type Ref } from "vue";
 
 /**

@@ -1,6 +1,6 @@
-import { hasLogFor, insertRequestLog } from "./logs.ts";
-import { nowSec } from "../utils.ts";
-import type { Db } from "./db.ts";
+import { hasLogFor, insertRequestLog } from "#server/store/logs.ts";
+import { nowSec } from "#server/utils.ts";
+import type { Db } from "#server/store/db.ts";
 
 /**
  * 请求日志登记表 —— 给"没写日志的请求"兜底。
@@ -24,7 +24,7 @@ export function wasLogged(reqId: string): boolean {
   return !!reqId && logged.has(reqId);
 }
 
-import { newRequestId } from "../ids.ts";
+import { newRequestId } from "#server/ids.ts";
 
 /**
  * 取这条请求的 reqId：v1 插件早就绑好了就直接用，没有才新建。

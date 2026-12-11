@@ -1,7 +1,7 @@
-import { H } from "../constants.ts";
-import { noteTurnStateOrigin, turnStateOriginAccount } from "../store/sticky.ts";
-import { getHeader, setHeader, delHeader, type HeaderPair } from "../guard.ts";
-import type { Db } from "../store/db.ts";
+import { H } from "#server/constants.ts";
+import { noteTurnStateOrigin, turnStateOriginAccount } from "#server/store/sticky.ts";
+import { getHeader, setHeader, delHeader, type HeaderPair } from "#server/guard.ts";
+import type { Db } from "#server/store/db.ts";
 
 /**
  * turn-state 溯源：上游在响应头铸造的不透明 blob，客户端同一回合原样回带。

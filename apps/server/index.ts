@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { parseEnvFile } from "./config.ts";
-import { createApp } from "./app.ts";
+import { parseEnvFile } from "#server/config.ts";
+import { createApp } from "#server/app.ts";
 
 function loadEnv(): void {
   const file = process.env.CG_ENV_FILE && process.env.CG_ENV_FILE.trim()

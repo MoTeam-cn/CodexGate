@@ -1,22 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readJson } from "../http/body.ts";
-import { sendJson, sendError } from "../http/respond.ts";
-import { adminAuthorized } from "../auth.ts";
-import { listAccounts, getAccount, deleteAccount, reviveAccount, setWeight, setAccountProtocols, createAccount, findSameOauthAccount, updateAccountTokens } from "../store/accounts.ts";
-import { listKeys, createKey, deleteKey, setKeyEnabled, setKeyProtocols, splitProtocols } from "../store/keys.ts";
-import { queryRequestLogs, auditSummary, tokenSummary } from "../store/logs.ts";
-import { allSettings, setSetting } from "../store/settings.ts";
-import { listBindings, countBindings } from "../store/sticky.ts";
-import { refreshAccountUsage } from "../pool/usage.ts";
-import { exchangeCode, parseIdToken, revokeToken } from "../oauth.ts";
-import { checkEgress, testConnectivity } from "../net/ipcheck.ts";
-import { HOT_KEYS, RESTART_KEYS, isHotKey, coerceValue, writeHotValueToFile } from "../config-file.ts";
-import { probeResults, runProbe } from "../audit/probe.ts";
-import { probeImage } from "../audit/image-probe.ts";
-import { parseUsageSnapshot } from "../pool/usage.ts";
-import { createLogger } from "../logger.ts";
-import { nowSec, uuidv4 } from "../utils.ts";
-import type { AppContext } from "../context.ts";
+import { readJson } from "#server/http/body.ts";
+import { sendJson, sendError } from "#server/http/respond.ts";
+import { adminAuthorized } from "#server/auth.ts";
+import { listAccounts, getAccount, deleteAccount, reviveAccount, setWeight, setAccountProtocols, createAccount, findSameOauthAccount, updateAccountTokens } from "#server/store/accounts.ts";
+import { listKeys, createKey, deleteKey, setKeyEnabled, setKeyProtocols, splitProtocols } from "#server/store/keys.ts";
+import { queryRequestLogs, auditSummary, tokenSummary } from "#server/store/logs.ts";
+import { allSettings, setSetting } from "#server/store/settings.ts";
+import { listBindings, countBindings } from "#server/store/sticky.ts";
+import { refreshAccountUsage } from "#server/pool/usage.ts";
+import { exchangeCode, parseIdToken, revokeToken } from "#server/oauth.ts";
+import { checkEgress, testConnectivity } from "#server/net/ipcheck.ts";
+import { HOT_KEYS, RESTART_KEYS, isHotKey, coerceValue, writeHotValueToFile } from "#server/config-file.ts";
+import { probeResults, runProbe } from "#server/audit/probe.ts";
+import { probeImage } from "#server/audit/image-probe.ts";
+import { parseUsageSnapshot } from "#server/pool/usage.ts";
+import { createLogger } from "#server/logger.ts";
+import { nowSec, uuidv4 } from "#server/utils.ts";
+import type { AppContext } from "#server/context.ts";
 
 const EDITS: Record<string, string> = {
   guardMode: "guardMode", injectMissing: "injectMissing", fingerprintMode: "fingerprintMode",
@@ -32,10 +32,10 @@ export interface PanelPre {
   url: string;
 }
 
-import { VERSION } from "../version.ts";
-import { checkUpdate } from "../update/check.ts";
-import { tokenInfo } from "../pool/credentials.ts";
-import { startTask, getTask } from "./tasks.ts";
+import { VERSION } from "#server/version.ts";
+import { checkUpdate } from "#server/update/check.ts";
+import { tokenInfo } from "#server/pool/credentials.ts";
+import { startTask, getTask } from "#server/panel/tasks.ts";
 
 /** 支持的接口名（白名单只认这几个，其它一律忽略掉，避免手滑写错） */
 const KNOWN_PROTOCOLS = ["responses", "chat", "images", "models", "usage"];
@@ -142,7 +142,7 @@ export async function handlePanelApi(
       case "account.refreshToken": {
         const refreshToken = String(body.refreshToken ?? "").trim();
         if (!refreshToken) { sendError(res, { status: 400, code: "missing_refresh_token", message: "缺少 refreshToken" }); return; }
-        const { refreshAccessToken } = await import("../oauth.ts");
+        const { refreshAccessToken } = await import("#server/oauth.ts");
         const set = await refreshAccessToken(cfg, refreshToken, "forced");
         const info = parseIdToken(set.idToken);
         const existing = findSameOauthAccount(db, info);
@@ -386,7 +386,7 @@ export async function handlePanelApi(
         const wroteFile = writeHotValueToFile(ctx.configPath, key, typed);
         if (key === "upstreamProxy") {
           /* 换代理后旧连接不可复用，清掉 h2 会话池 */
-          const { closeH2Sessions } = await import("../upstream/h2.ts");
+          const { closeH2Sessions } = await import("#server/upstream/h2.ts");
           closeH2Sessions();
         }
         ctx.log.info("配置热更新 " + key + " = " + JSON.stringify(typed) + (wroteFile ? "（已同步 config.yaml）" : "（已落库）"));

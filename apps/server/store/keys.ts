@@ -1,6 +1,6 @@
-import { all, get, run, type Db } from "./db.ts";
-import { nowSec, randomToken, sha256 } from "../utils.ts";
-import type { ApiKey, ReasoningConflict } from "../types.ts";
+import { all, get, run, type Db } from "#server/store/db.ts";
+import { nowSec, randomToken, sha256 } from "#server/utils.ts";
+import type { ApiKey, ReasoningConflict } from "#server/types.ts";
 
 interface Row {
   id: number; name: string; prefix: string; hash: string; enabled: number;

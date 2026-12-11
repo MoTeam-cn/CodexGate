@@ -1,9 +1,9 @@
-import { imageUrlForBase } from "../oauth.ts";
-import { requestBuffer } from "../net/request.ts";
-import { accountBearer } from "../pool/credentials.ts";
-import { getHeader, injectIdentity } from "../guard.ts";
-import { H } from "../constants.ts";
-import type { Account, Config } from "../types.ts";
+import { imageUrlForBase } from "#server/oauth.ts";
+import { requestBuffer } from "#server/net/request.ts";
+import { accountBearer } from "#server/pool/credentials.ts";
+import { getHeader, injectIdentity } from "#server/guard.ts";
+import { H } from "#server/constants.ts";
+import type { Account, Config } from "#server/types.ts";
 
 /**
  * 生图自检：真的向上游发一次 /images/generations，确认

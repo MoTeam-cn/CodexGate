@@ -1,4 +1,4 @@
-import { usageFromResponseBody } from "../audit/model-audit.ts";
+import { usageFromResponseBody } from "#server/audit/model-audit.ts";
 
 export interface ChatChunkState {
   id: string;

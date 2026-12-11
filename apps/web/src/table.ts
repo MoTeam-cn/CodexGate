@@ -1,4 +1,4 @@
-import { tSrc } from "./i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 /**
  * 表格横向滚动宽度 = 各列宽度之和。
  *

@@ -1,6 +1,6 @@
-import { requestBuffer } from "../net/request.ts";
-import { VERSION } from "../version.ts";
-import type { Config } from "../types.ts";
+import { requestBuffer } from "#server/net/request.ts";
+import { VERSION } from "#server/version.ts";
+import type { Config } from "#server/types.ts";
 
 /**
  * 更新检查（服务端版本）。

@@ -3,8 +3,8 @@ import tls from "node:tls";
 import https from "node:https";
 import crypto from "node:crypto";
 import type { Socket } from "node:net";
-import type { Config } from "../types.ts";
-import { stripSlash } from "../utils.ts";
+import type { Config } from "#server/types.ts";
+import { stripSlash } from "#server/utils.ts";
 
 export interface ProxySpec {
   protocol: "http" | "https" | "socks5" | "socks5h";

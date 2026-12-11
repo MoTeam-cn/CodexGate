@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import fp from "fastify-plugin";
 import fastifyStatic from "@fastify/static";
-import { applyAssetHeaders, applyHtmlHeaders, isSecureRequest } from "../headers.ts";
+import { applyAssetHeaders, applyHtmlHeaders, isSecureRequest } from "#server/http/headers.ts";
 import type { FastifyInstance } from "fastify";
 
 export interface PanelStaticOptions {

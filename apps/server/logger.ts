@@ -1,4 +1,4 @@
-import type { Config } from "./types.ts";
+import type { Config } from "#server/types.ts";
 
 type Level = "debug" | "info" | "warn" | "error";
 const ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };

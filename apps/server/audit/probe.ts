@@ -1,12 +1,12 @@
 import { randomInt } from "node:crypto";
-import { responsesUrlForBase } from "../oauth.ts";
-import { requestBuffer } from "../net/request.ts";
-import { accountBearer } from "../pool/credentials.ts";
-import { getHeader, injectIdentity } from "../guard.ts";
-import { H } from "../constants.ts";
-import { nowSec } from "../utils.ts";
-import type { Account, Config } from "../types.ts";
-import type { Logger } from "../logger.ts";
+import { responsesUrlForBase } from "#server/oauth.ts";
+import { requestBuffer } from "#server/net/request.ts";
+import { accountBearer } from "#server/pool/credentials.ts";
+import { getHeader, injectIdentity } from "#server/guard.ts";
+import { H } from "#server/constants.ts";
+import { nowSec } from "#server/utils.ts";
+import type { Account, Config } from "#server/types.ts";
+import type { Logger } from "#server/logger.ts";
 
 export interface ProbeResult {
   accountId: number;

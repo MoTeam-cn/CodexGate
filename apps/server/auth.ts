@@ -1,7 +1,7 @@
-import { findKeyByPlaintext, touchKey } from "./store/keys.ts";
-import { checkAdminToken } from "./tokens.ts";
-import type { Db } from "./store/db.ts";
-import type { ApiKey, AuthState, Config } from "./types.ts";
+import { findKeyByPlaintext, touchKey } from "#server/store/keys.ts";
+import { checkAdminToken } from "#server/tokens.ts";
+import type { Db } from "#server/store/db.ts";
+import type { ApiKey, AuthState, Config } from "#server/types.ts";
 import type { IncomingMessage } from "node:http";
 
 export interface AuthOutcome {

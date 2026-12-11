@@ -2,9 +2,9 @@ import http from "node:http";
 import https from "node:https";
 import type { Agent } from "node:https";
 import type { IncomingMessage } from "node:http";
-import type { Config } from "../types.ts";
-import { createUpstreamAgent } from "../net/proxy.ts";
-import { callUpstreamH2, h2Enabled, H2SetupError } from "./h2.ts";
+import type { Config } from "#server/types.ts";
+import { createUpstreamAgent } from "#server/net/proxy.ts";
+import { callUpstreamH2, h2Enabled, H2SetupError } from "#server/upstream/h2.ts";
 
 export interface UpstreamCall {
   status: number;

@@ -1,4 +1,4 @@
-import { tSrc } from "../i18n/index.ts";
+import { tSrc } from "@/i18n/index.ts";
 import { computed, onMounted, reactive, ref } from "vue";
 import { call, image, net, taskStatus, type ImageProbeResult, type NetTestResult, type SettingsPayload } from "@/api.ts";
 import { useBusy } from "@/busy.ts";

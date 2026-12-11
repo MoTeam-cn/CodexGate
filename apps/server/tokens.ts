@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomToken, sha256 } from "./utils.ts";
-import { getSetting, setSetting } from "./store/settings.ts";
-import type { Db } from "./store/db.ts";
-import type { Config } from "./types.ts";
+import { randomToken, sha256 } from "#server/utils.ts";
+import { getSetting, setSetting } from "#server/store/settings.ts";
+import type { Db } from "#server/store/db.ts";
+import type { Config } from "#server/types.ts";
 
 /**
  * 面板登录密钥：首次启动自动派发（cgk_ 前缀），日志打印一次；
