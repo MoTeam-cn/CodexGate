@@ -19,7 +19,7 @@ import { observeRateLimitHeaders } from "#server/pool/usage.ts";
 import { relayTurnState } from "#server/pool/turn-state.ts";
 import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "#server/translate/reasoning.ts";
 import { collectResponseSse } from "#server/translate/collect.ts";
-import { hintFor } from "#server/selfuse.ts";
+import { detailFor, hintFor } from "#server/selfuse.ts";
 import { isContentDelta } from "#server/ttft.ts";
 import { StringDecoder } from "node:string_decoder";
 import { addKeyUsage, insertRequestLog } from "#server/store/logs.ts";
@@ -148,20 +148,30 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       if (pick.outcome === "broken") {
         reject({
           status: 409, code: "session_bound_account_unavailable",
-          message: "该会话已绑定账号 " + pick.boundAccountId + "，" + pick.reason + "。"
-            + hintFor(cfg, "自用提示：REASONING_CONFLICT=strict 下不换号，请新开一个 thread 或改用 strip 模式")
+          message: detailFor(
+            cfg,
+            "该会话已绑定账号 " + pick.boundAccountId + "，" + pick.reason + "。" + hintFor(cfg, "自用提示：REASONING_CONFLICT=strict 下不换号，请新开一个 thread 或改用 strip 模式"),
+            "该会话绑定的账号当前不可用，请新开一个会话后重试"
+          )
         });
       } else {
-        reject({ status: 503, code: "no_available_account", type: "server_error", message: "号池没有可用账号（或都被接口白名单挡住了）" });
+        reject({
+          status: 503, code: "no_available_account", type: "server_error",
+          message: detailFor(cfg, "号池没有可用账号（或都被接口白名单挡住了）", "当前没有可用的上游账号，请稍后重试")
+        });
       }
       return;
     }
 
     if (pick.switchedFrom !== null && pick.switchedFrom !== undefined) {
       if (hasReasoningItems(body) && cfg.reasoningConflict !== "strip") {
-        sendError(res, {
-          status: 409, code: "session_bound_account_unavailable", type: "invalid_request_error", requestId: reqId,
-          message: "会话原先绑定账号 " + pick.switchedFrom + "，该账号不可用；当前模式不允许带货换号（设置 REASONING_CONFLICT=strip 可降级继续）。"
+        reject({
+          status: 409, code: "session_bound_account_unavailable",
+          message: detailFor(
+            cfg,
+            "会话原先绑定账号 " + pick.switchedFrom + "，该账号不可用；当前模式不允许带货换号（设置 REASONING_CONFLICT=strip 可降级继续）。",
+            "该会话原先绑定的账号不可用，且当前会话带历史推理内容，无法自动换号；请新开会话后重试"
+          )
         });
         return;
       }
@@ -174,7 +184,17 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       log.warn("账号 " + pick.account.id + " 凭据不可用: " + e.message);
       exclude.add(pick.account.id);
       if (attempt >= 3) {
-        sendError(res, { status: 502, code: "credential_unavailable", type: "server_error", requestId: reqId, message: "账号凭据不可用：" + e.message });
+        insertRequestLog(db, {
+          reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+          status: 502, outcome: "upstream_error", errorCode: "credential_unavailable",
+          latencyMs: Date.now() - started, accountId: pick.account.id, keyId: key?.id ?? null,
+          clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+          detail: truncate("账号凭据不可用：" + e.message, 600)
+        });
+        sendError(res, {
+          status: 502, code: "credential_unavailable", type: "server_error", requestId: reqId,
+          message: detailFor(cfg, "账号凭据不可用：" + e.message, "上游账号凭据暂不可用，请稍后重试")
+        });
         return;
       }
       continue;
@@ -208,7 +228,14 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       log.warn("上游连接失败 account=" + account.id + " " + e.message);
       exclude.add(account.id);
       if (attempt >= 3) {
-        sendError(res, { status: 502, code: "upstream_unreachable", type: "server_error", requestId: reqId, message: "上游不可达：" + e.message });
+        insertRequestLog(db, {
+          reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+          status: 502, outcome: "upstream_error", errorCode: "upstream_unreachable",
+          latencyMs: Date.now() - started, accountId: account.id, keyId: key?.id ?? null,
+          clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
+          detail: truncate("上游不可达：" + e.message, 600)
+        });
+        sendError(res, { status: 502, code: "upstream_unreachable", type: "server_error", requestId: reqId, message: detailFor(cfg, "上游不可达：" + e.message, "上游服务暂不可达，请稍后重试") });
         return;
       }
       continue;
@@ -227,17 +254,27 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
         if (attempt < 3) continue;
       } else if (shouldFailover(fail.kind) && attempt < 3 && cfg.reasoningConflict !== "strict") {
         const secs = cooldownSeconds(fail.kind);
-        if (secs > 0) scheduler.report(account.id, "cooldown", nowSec() + secs, "upstream " + upstream.status + " " + fail.kind);
+        if (secs > 0) scheduler.report(account.id, "cooldown", secs, "upstream " + upstream.status + " " + fail.kind);
         exclude.add(account.id);
         continue;
       } else if (fail.kind === "workspace") {
         scheduler.report(account.id, "disable", 0, "工作区无权限: " + fail.code);
       } else if (fail.kind === "auth") {
+        /*
+         * 401：先强制刷新再重试一次；刷新成功才换号/重试。
+         * 刷新失败（API Key 账号本来就没有 refresh_token，或 refresh_token 已死）时，
+         * 直接把上游 401 原样回给客户端，而不是 continue 到"没有可用账号"变成含糊的 503
+         * —— 否则 new-api 这类中间层只看到 no_available_account，查不到真正原因。
+         */
+        let refreshed = false;
         try {
           await ctx.credentials.forceRefresh(account.id);
-        } catch { /* 刷新失败留给下面的冷却 */ }
-        if (attempt < 3) {
-          scheduler.report(account.id, "cooldown", nowSec() + 600, "401 after refresh");
+          refreshed = true;
+        } catch (e: any) {
+          log.warn("responses 401 后刷新令牌失败 account=" + account.id + ": " + e.message);
+        }
+        scheduler.report(account.id, "cooldown", 600, refreshed ? "401 after refresh" : "401 且刷新令牌失败");
+        if (refreshed && attempt < 3) {
           exclude.add(account.id);
           continue;
         }
@@ -268,7 +305,20 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     };
 
     if (!clientWantsStream) {
-      const collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent);
+      /* 同 chat：聚合读取抛错（空闲超时/解压失败/过大）必须就地兜住，否则客户端永远等不到响应 */
+      let collected: Awaited<ReturnType<typeof collectResponseSse>>;
+      try {
+        collected = await collectResponseSse(upstream.stream, upstream.headers, undefined, markFirstContent, cfg.sseIdleTimeoutMs);
+      } catch (e: any) {
+        log.warn("responses 聚合失败 account=" + account.id + ": " + e.message);
+        reject({
+          status: 502,
+          code: e?.code === "upstream_idle_timeout" ? "upstream_idle_timeout" : "aggregate_failed",
+          type: "server_error",
+          message: "上游没有读完：" + String(e?.message ?? e).slice(0, 200)
+        });
+        return;
+      }
       const finalResponse = collected.response;
       if (!finalResponse) {
         insertRequestLog(db, {

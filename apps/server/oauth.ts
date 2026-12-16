@@ -44,6 +44,69 @@ export interface TokenSet {
   idToken: string | null;
 }
 
+/** refresh_token 已永久失效的 OAuth 错误码：再重试也不会有结果，只能重新登录 */
+export const DEAD_REFRESH_CODES = [
+  "invalid_refresh_token",
+  "refresh_token_reused",
+  "refresh_token_expired",
+  "token_revoked",
+  "token_expired",
+  "invalid_grant",
+  "invalid_token",
+  "expired_token"
+];
+
+export interface OAuthErrorInfo {
+  code: string;
+  message: string;
+}
+
+/**
+ * 解析 OAuth / 上游的 JSON 错误体。
+ * OpenAI 的 error 既可能是字符串（标准 OAuth：{"error":"invalid_grant"}），
+ * 也可能是对象（{"error":{"message":"...","type":"...","code":"invalid_refresh_token"}}）。
+ * 以前直接 String(j.error) 会得到 "[object Object]"，错误码丢失 → 失效判定失效 → 死 refresh_token 被反复重试。
+ */
+export function parseOAuthError(raw: string): OAuthErrorInfo {
+  const text = String(raw ?? "");
+  try {
+    const j: any = JSON.parse(text);
+    const e = j?.error;
+    const obj = e && typeof e === "object" ? e : null;
+    const code = String((obj?.code ?? obj?.type ?? (typeof e === "string" ? e : "") ?? "") || "").trim();
+    const message = String((obj?.message ?? j?.error_description ?? j?.message ?? (typeof e === "string" ? e : "") ?? "") || "").trim();
+    if (code || message) return { code, message };
+  } catch { /* 不是 JSON（可能是 CF 页面） */ }
+  return { code: "", message: text.trim().slice(0, 300) };
+}
+
+/**
+ * 这个刷新失败是不是"refresh_token 已经死了"（永久失效）。
+ * 优先看 oauthCode（解析错误体得到的 code），再看 message/body 文本兜底。
+ * 网络错误、5xx、超时没有这些码 → 返回 false（临时错误，继续重试）。
+ */
+export function isDeadRefreshError(e: unknown): boolean {
+  const anyErr = e as any;
+  const code = String(anyErr?.oauthCode ?? "").trim().toLowerCase();
+  if (code && DEAD_REFRESH_CODES.includes(code)) return true;
+  /* 5xx 属于上游临时故障：哪怕正文里碰巧带关键词，也按临时错误重试 */
+  if (typeof anyErr?.status === "number" && anyErr.status >= 500) return false;
+  const text = String(anyErr?.message ?? e ?? "") + " " + String(anyErr?.body ?? "");
+  return /invalid[\s_-]?refresh[\s_-]?token|refresh[\s_-]?token[\s_-]?(reused|expired|revoked|invalid)|invalid[\s_-]?grant|invalid[\s_-]?token|expired[\s_-]?token|token[\s_-]?(revoked|expired)|revoked/i.test(text);
+}
+
+/** 统一构造 OAuth HTTP 错误：message 可读、oauthCode 带准确错误码、body 留证据 */
+export function oauthHttpError(prefix: string, status: number, text: string, extra: Record<string, unknown> = {}): Error {
+  const info = parseOAuthError(text);
+  const detail = [info.code, info.message].filter(Boolean).join(": ");
+  const err = new Error(prefix + ": HTTP " + status + (detail ? " " + detail : "")) as any;
+  err.oauthCode = info.code;
+  err.status = status;
+  err.body = text.slice(0, 500);
+  Object.assign(err, extra);
+  return err;
+}
+
 function pkce(): { verifier: string; challenge: string } {
   const verifier = base64url(crypto.randomBytes(32));
   const challenge = base64url(crypto.createHash("sha256").update(verifier).digest());
@@ -89,20 +152,7 @@ export async function exchangeCode(cfg: Config, code: string, verifier: string, 
   const exchangeMs = Date.now() - t0;
   const text = res.body.toString("utf8");
   if (res.status !== 200) {
-    let code = "";
-    let desc = "";
-    try {
-      const j = JSON.parse(text);
-      const rawErr = j?.error;
-      code = typeof rawErr === "string" ? rawErr : String(rawErr?.code ?? rawErr?.type ?? rawErr?.message ?? "");
-      desc = String(j?.error_description ?? (typeof rawErr === "object" ? (rawErr?.message ?? "") : "") ?? "");
-    } catch { /* 不是 JSON（可能是 CF 页面） */ }
-    const err = new Error("token exchange failed: HTTP " + res.status + " " + (code || text.slice(0, 200)) + (desc ? " / " + desc : ""));
-    (err as any).oauthCode = code;
-    (err as any).status = res.status;
-    (err as any).body = text.slice(0, 500);
-    (err as any).tookMs = exchangeMs;
-    throw err;
+    throw oauthHttpError("token exchange failed", res.status, text, { tookMs: exchangeMs });
   }
   const j = JSON.parse(text);
   if (!j.access_token) throw new Error("token exchange returned no access_token");
@@ -130,12 +180,7 @@ export async function refreshAccessToken(cfg: Config, refreshToken: string, reas
   });
   const text = res.body.toString("utf8");
   if (res.status !== 200) {
-    let code = "";
-    try { code = String(JSON.parse(text)?.error ?? ""); } catch { /* 忽略 */ }
-    const err = new Error("refresh failed: HTTP " + res.status + " " + code + " " + text.slice(0, 200));
-    (err as any).oauthCode = code;
-    (err as any).status = res.status;
-    throw err;
+    throw oauthHttpError("refresh failed", res.status, text);
   }
   const j = JSON.parse(text);
   if (!j.access_token) throw new Error("refresh returned no access_token");
@@ -161,6 +206,9 @@ export function friendlyOAuthError(e: unknown): string {
   const code = String(anyErr?.oauthCode ?? "");
   if (code === "invalid_grant" || code === "token_expired") {
     return "连通正常，但这个 code 无效/已用过（只能用一次，约 10 分钟过期）。重新点『生成授权链接』再走一遍即可。";
+  }
+  if (code === "invalid_refresh_token" || code === "refresh_token_reused" || code === "refresh_token_expired" || code === "token_revoked") {
+    return "refresh_token 已失效（被撤销/轮换/过期），只能重新登录该账号（重新点授权或粘贴新的 refresh_token）。";
   }
   if (code === "invalid_client" || code === "unauthorized_client") return "client_id / redirect_uri 不匹配，检查是否用了官方 client_id 与 127.0.0.1:1455 回调";
   if (/Country, region|not supported|unsupported_country/i.test(msg) || code === "unsupported_country_region_territory") {
@@ -385,10 +433,17 @@ export class OAuthCallbackServer {
   }
 }
 
+/** 回调页在 localhost 上，但 error 来自攻击者可构造的 query —— 一律转义，别给反射型 XSS 留门 */
+function escapeHtml(s: string): string {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+}
+
 function page(title: string, body: string): string {
-  return "<!doctype html><meta charset=utf-8><title>" + title + "</title>" +
+  const t = escapeHtml(title);
+  const b = escapeHtml(body);
+  return "<!doctype html><meta charset=utf-8><title>" + t + "</title>" +
     "<body style=\"font-family:system-ui;padding:48px;max-width:640px;margin:0 auto\">" +
-    "<h2>" + title + "</h2><p style=\"color:#555\">" + body + "</p></body>";
+    "<h2>" + t + "</h2><p style=\"color:#555\">" + b + "</p></body>";
 }
 
 export function usageUrlForBase(base: string): string {

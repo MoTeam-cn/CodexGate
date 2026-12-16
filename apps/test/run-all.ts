@@ -421,6 +421,212 @@ async function unitTests(): Promise<void> {
     ok(mgr.needsRefresh({ ...base, accessToken: fakeJwt(now - 5) } as any), "已过期时刷");
     ok(!mgr.needsRefresh({ ...base, authMode: "api_key" } as any), "API Key 账号永不刷");
     ok(!mgr.needsRefresh({ ...base, refreshToken: null } as any), "没有 refresh_token 不刷");
+
+    console.log("\n[unit] 令牌刷新：错误体解析 / refresh_token 失效判定 / 并发去重 / 用量 401 恢复");
+    {
+      const {
+        parseOAuthError, isDeadRefreshError, oauthHttpError,
+        DEAD_REFRESH_CODES
+      } = await import("#server/oauth.ts");
+      const {
+        CredentialManager: CM, isRefreshDeadAccount, REFRESH_DEAD_REASON, tokenInfo: tokenInfo2
+      } = await import("#server/pool/credentials.ts");
+      const { openDb } = await import("#server/store/db.ts");
+      const {
+        createAccount: createAcc, getAccount: getAcc, updateAccountTokens, setAccountStatus, recordError
+      } = await import("#server/store/accounts.ts");
+      const { refreshAccountUsage } = await import("#server/pool/usage.ts");
+      const http = await import("node:http");
+
+      /* 1) OAuth 错误体：error 可能是对象（token 端点新格式）也可能是字符串（标准 OAuth） */
+      const objErr = parseOAuthError(JSON.stringify({
+        error: { message: "Invalid refresh token.", type: "invalid_request_error", param: null, code: "invalid_refresh_token" }
+      }));
+      eq(objErr.code, "invalid_refresh_token", "error 是对象时解析出 code（不再 [object Object]）");
+      eq(objErr.message, "Invalid refresh token.", "error 是对象时解析出 message");
+      eq(parseOAuthError(JSON.stringify({ error: "invalid_grant", error_description: "bad code" })).code, "invalid_grant", "error 是字符串时解析出标准 OAuth 码");
+      eq(parseOAuthError(JSON.stringify({ error: { message: "Encountered invalidated oauth token", code: "token_revoked" } })).code, "token_revoked", "revoked 错误码能解出");
+      ok(!parseOAuthError("<html>cloudflare</html>").code && parseOAuthError("<html>cloudflare</html>").message.includes("cloudflare"), "非 JSON 错误体不抛异常、保留原文");
+
+      const httpErr = oauthHttpError("refresh failed", 401, JSON.stringify({
+        error: { message: "Invalid refresh token.", type: "invalid_request_error", code: "invalid_refresh_token" }
+      }));
+      ok(httpErr.message.includes("invalid_refresh_token") && httpErr.message.includes("Invalid refresh token."), "refresh 失败信息带错误码与 message");
+      ok(!httpErr.message.includes("[object Object]"), "refresh 失败信息不再是 [object Object]");
+      eq((httpErr as any).oauthCode, "invalid_refresh_token", "错误对象带 oauthCode");
+      eq((httpErr as any).status, 401, "错误对象带 HTTP status");
+
+      /* 2) dead 判定：永久失效码 → 死；网络/5xx → 临时 */
+      ok(isDeadRefreshError(httpErr), "invalid_refresh_token → refresh_token 已死");
+      ok(DEAD_REFRESH_CODES.includes("token_revoked") && DEAD_REFRESH_CODES.includes("token_expired") && DEAD_REFRESH_CODES.includes("refresh_token_reused"), "dead 码覆盖 revoked/expired/reused");
+      ok(isDeadRefreshError(new Error("refresh failed: HTTP 401 token_revoked")), "只有 message 文本也能认出 token_revoked");
+      ok(!isDeadRefreshError(Object.assign(new Error("getaddrinfo ENOTFOUND auth.openai.com"), { status: 0 })), "网络错误 → 不是死号（继续重试）");
+      ok(!isDeadRefreshError(Object.assign(new Error("refresh failed: HTTP 500 upstream down"), { status: 500 })), "5xx → 不是死号（继续重试）");
+
+      const dir = mkTmp("tokens-");
+      const db = openDb(dir);
+      const cfgT = loadConfig({ TOKEN_REFRESH_LEAD_SEC: "300" });
+      const noopLog = { info() {}, warn() {}, error() {}, debug() {} } as any;
+      const fakeJwt2 = (expSec: number) => {
+        const b64 = (o: any) => Buffer.from(JSON.stringify(o)).toString("base64url");
+        return b64({ alg: "RS256", typ: "JWT" }) + "." + b64({ exp: expSec, sub: "x" }) + ".sig";
+      };
+      const now2 = Math.floor(Date.now() / 1000);
+
+      /* 3) 并发刷新只真的刷一次：ensure+ensure+forceRefresh 同时打过来 */
+      const acc = createAcc(db, {
+        name: "并发测试", authMode: "oauth", accessToken: fakeJwt2(now2 - 60), refreshToken: "rt-old"
+      });
+      const calls: string[] = [];
+      const mgr2 = new CM(db, cfgT, noopLog, async (_cfg, _rt, reason) => {
+        calls.push(reason ?? "");
+        await new Promise((r) => setTimeout(r, 30));
+        return { accessToken: fakeJwt2(now2 + 3600), refreshToken: "rt-new", idToken: null };
+      });
+      const got = await Promise.all([mgr2.ensure(acc.id), mgr2.ensure(acc.id), mgr2.forceRefresh(acc.id)]);
+      eq(calls.length, 1, "ensure×2 + forceRefresh 并发：只发了一次 refresh");
+      ok(got.every((x) => x.accessToken === fakeJwt2(now2 + 3600)), "所有并发调用都拿到同一份新令牌");
+      ok(got.every((x) => x.refreshToken === "rt-new"), "轮换后的 refresh_token 已写回（避免同族失效）");
+      const afterRefresh = getAcc(db, acc.id)!;
+      eq(afterRefresh.refreshToken, "rt-new", "DB 里的 refresh_token 是最新值");
+      eq(afterRefresh.lastError, null, "刷新成功后清掉 last_error");
+
+      /* 3b) 模拟多实例共享 DB：两个独立的 CredentialManager 同时刷同一账号，只允许一个真的去换票
+         （OpenAI 的 refresh_token 轮换，并发换票会让后到的那次拿 invalid_refresh_token，严重时整族失效） */
+      const accM = createAcc(db, {
+        name: "多实例测试", authMode: "oauth", accessToken: fakeJwt2(now2 - 60), refreshToken: "rt-m1"
+      });
+      let multiCalls = 0;
+      const mkMgr = () => new CM(db, cfgT, noopLog, async () => {
+        multiCalls++;
+        await new Promise((r2) => setTimeout(r2, 30));
+        return { accessToken: fakeJwt2(now2 + 3600), refreshToken: "rt-m2", idToken: null };
+      });
+      const mA = mkMgr();
+      const mB = mkMgr();
+      const [ra, rb] = await Promise.all([mA.ensure(accM.id), mB.ensure(accM.id)]);
+      eq(multiCalls, 1, "两个实例同时 ensure：跨实例租约只让一个真的刷新（另一实例等新令牌）");
+      eq(ra.refreshToken, "rt-m2", "实例 A 拿到轮换后的 refresh_token");
+      eq(rb.refreshToken, "rt-m2", "实例 B 等到的是 A 写回的新令牌，没有抢着换票");
+      eq(getAcc(db, accM.id)!.inflight, 0, "跨实例租约用完释放");
+
+      /* 4) 刷新成功要把 error 状态拉回 active */
+      recordError(db, acc.id, "old failure");
+      setAccountStatus(db, acc.id, "error", REFRESH_DEAD_REASON);
+      updateAccountTokens(db, acc.id, { accessToken: fakeJwt2(now2 + 3600) });
+      const revived = getAcc(db, acc.id)!;
+      eq(revived.status, "active", "重新登录/刷新写回令牌后 error 状态恢复 active");
+      eq(revived.disabledReason, null, "恢复 active 时清掉 disabled_reason");
+      eq(revived.lastError, null, "写回令牌时清掉 last_error");
+      eq(revived.inflight, 0, "刷新租约已释放（inflight=0）");
+
+      /* 5) refresh_token 已死：标 error + 人话原因，后续 ensure/forceRefresh 不再发刷新请求 */
+      const deadAcc = createAcc(db, {
+        name: "死票测试", authMode: "oauth", accessToken: fakeJwt2(now2 - 60), refreshToken: "rt-dead"
+      });
+      let deadCalls = 0;
+      const deadMgr = new CM(db, cfgT, noopLog, async () => {
+        deadCalls++;
+        throw oauthHttpError("refresh failed", 401, JSON.stringify({
+          error: { message: "Invalid refresh token.", type: "invalid_request_error", param: null, code: "invalid_refresh_token" }
+        }));
+      });
+      let deadErr: any = null;
+      try { await deadMgr.ensure(deadAcc.id); } catch (e) { deadErr = e; }
+      ok(!!deadErr, "死票 ensure 抛错（让调用方知道刷新失败）");
+      ok(String(deadErr?.message ?? "").includes("invalid_refresh_token"), "抛出的错误带 invalid_refresh_token");
+      const deadRow = getAcc(db, deadAcc.id)!;
+      eq(deadRow.status, "error", "refresh_token 失效 → 账号标 error");
+      eq(deadRow.disabledReason, REFRESH_DEAD_REASON, "disabled_reason 写明需要重新登录");
+      ok(isRefreshDeadAccount(deadRow), "isRefreshDeadAccount 能认出失效账号");
+      eq(tokenInfo2(deadRow, 300, now2).refreshable, false, "失效账号在面板上显示不可刷新");
+      let again = false;
+      try { await deadMgr.ensure(deadAcc.id); } catch { again = true; }
+      ok(again && deadCalls === 1, "已判死的账号再次 ensure 不会再打刷新接口");
+      let forced = false;
+      try { await deadMgr.forceRefresh(deadAcc.id); } catch { forced = true; }
+      ok(forced && deadCalls === 1, "forceRefresh 对已判死账号也直接拒绝（不再白打 OpenAI）");
+      ok(deadCalls === 1, "整段只发了一次失败刷新（不再无限重试）");
+
+      /* 6) API Key 账号 ensure 原样返回（不能因为不能刷新就报错） */
+      const keyAcc = createAcc(db, { name: "key", authMode: "api_key", apiKey: "sk-x" });
+      const keyBack = await mgr2.ensure(keyAcc.id);
+      eq(keyBack.id, keyAcc.id, "ensure(API Key 账号) 原样返回，不抛 account cannot refresh");
+
+      /* 7) 用量 401：forceRefresh 后重试一次成功；refresh_token 已死则不拿死票打用量 */
+      let usageHits = 0;
+      let usageAuth = "";
+      const srv = http.createServer((req, res) => {
+        usageHits++;
+        usageAuth = String(req.headers.authorization ?? "");
+        if (usageAuth === "Bearer old-token") {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "Provided authentication token is expired. Please try signing in again.", code: "token_expired", status: 401 } }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ plan_type: "plus", rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18000, reset_after_seconds: 1800 } } }));
+      });
+      await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+      const portU = (srv.address() as any).port;
+      const cfgU = loadConfig({ UPSTREAM_BASE: "http://127.0.0.1:" + portU, TOKEN_REFRESH_LEAD_SEC: "300" });
+      const uAcc = createAcc(db, { name: "用量401", authMode: "oauth", accessToken: "old-token", refreshToken: "rt-usage" });
+      /* 不设过期 exp（"old-token" 非 JWT、lastRefresh 是现在）→ ensure 不会预刷，
+         用量请求先 401，再 forceRefresh 换到 "new-token" 重试一次 */
+      let usageRefresh = 0;
+      const usageMgr = new CM(db, cfgU, noopLog, async () => {
+        usageRefresh++;
+        return { accessToken: "new-token", refreshToken: "rt-usage-2", idToken: null };
+      });
+      await refreshAccountUsage(db, cfgU, noopLog, uAcc.id, usageMgr);
+      eq(usageHits, 2, "用量 401 → forceRefresh 后重试一次（共 2 次请求）");
+      eq(usageRefresh, 1, "用量 401 触发一次刷新");
+      eq(usageAuth, "Bearer new-token", "重试带的是刷新后的 access_token");
+      eq(getAcc(db, uAcc.id)!.usageError, null, "重试成功后 usage_error 清空");
+      eq(getAcc(db, uAcc.id)!.planType, "plus", "用量返回的 plan_type 落库");
+
+      /* refresh_token 已死的账号：先判死，直接跳过，用量接口一次都不打 */
+      const deadUsageAcc = createAcc(db, {
+        name: "死票用量", authMode: "oauth", accessToken: fakeJwt2(now2 - 60), refreshToken: "rt-dead-usage"
+      });
+      const hitsBefore = usageHits;
+      const deadUsageMgr = new CM(db, cfgU, noopLog, async () => {
+        throw oauthHttpError("refresh failed", 401, JSON.stringify({
+          error: { message: "Invalid refresh token.", type: "invalid_request_error", code: "invalid_refresh_token" }
+        }));
+      });
+      await refreshAccountUsage(db, cfgU, noopLog, deadUsageAcc.id, deadUsageMgr);
+      eq(usageHits, hitsBefore, "refresh_token 已死的账号不拿死票打用量接口（0 次 401）");
+      ok(String(getAcc(db, deadUsageAcc.id)!.usageError ?? "").includes("重新登录"), "usage_error 写明需要重新登录");
+      eq(getAcc(db, deadUsageAcc.id)!.status, "error", "用量查询发现死票也会把账号标 error");
+      await refreshAccountUsage(db, cfgU, noopLog, deadUsageAcc.id, deadUsageMgr);
+      eq(usageHits, hitsBefore, "之后每次轮询都跳过死票账号（不再每小时 401）");
+
+      /* 8) 用量 401 且 refresh_token 已死：重试请求前就停，并把账号标 error */
+      let usageHits2 = 0;
+      const srv2 = http.createServer((_req, res) => {
+        usageHits2++;
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Encountered invalidated oauth token for user, failing request", code: "token_revoked", status: 401 } }));
+      });
+      await new Promise<void>((resolve) => srv2.listen(0, "127.0.0.1", () => resolve()));
+      const cfgU2 = loadConfig({ UPSTREAM_BASE: "http://127.0.0.1:" + (srv2.address() as any).port, TOKEN_REFRESH_LEAD_SEC: "300" });
+      const uAcc2 = createAcc(db, { name: "用量401死票", authMode: "oauth", accessToken: "old-token-2", refreshToken: "rt-u2" });
+      const deadUsageMgr2 = new CM(db, cfgU2, noopLog, async () => {
+        throw oauthHttpError("refresh failed", 401, JSON.stringify({
+          error: { message: "Invalid refresh token.", code: "invalid_refresh_token", type: "invalid_request_error" }
+        }));
+      });
+      await refreshAccountUsage(db, cfgU2, noopLog, uAcc2.id, deadUsageMgr2);
+      eq(usageHits2, 1, "用量先 401，刷新发现死票后不再重试用量");
+      eq(getAcc(db, uAcc2.id)!.status, "error", "死票账号被标 error（巡检/轮询都会跳过）");
+      eq(tokenInfo2(getAcc(db, uAcc2.id)!, 300, now2).refreshable, false, "面板显示不可刷新");
+
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+      await new Promise<void>((resolve) => srv2.close(() => resolve()));
+      db.raw.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   console.log("\n[unit] 落盘加密（vault）");
@@ -441,6 +647,62 @@ async function unitTests(): Promise<void> {
     eq(sealNullable(dir, "", "x"), null, "空值不加密");
     eq(openNullable(dir, null, "x"), null, "空密文返回 null");
     ok(fs.existsSync(path.join(dir, "master.key")), "主密钥已落盘");
+
+    /* 账号/Key 敏感字段落盘加密：库里看不到明文，API 读回来是明文，跨行搬家解不开 */
+    const { openDb: openVaultDb } = await import("#server/store/db.ts");
+    const { createAccount: createVaultAcc, listAccounts: listVaultAcc, getAccount: getVaultAcc, updateAccountTokens } = await import("#server/store/accounts.ts");
+    const { createKey: createVaultKey, listKeys: listVaultKeys } = await import("#server/store/keys.ts");
+    const { encryptLegacySecrets } = await import("#server/store/secrets-migrate.ts");
+    const vdb = openVaultDb(dir);
+    const vAcc = createVaultAcc(vdb, {
+      name: "vault", authMode: "oauth", accessToken: "at-secret-1", refreshToken: "rt-secret-1", idToken: "it-secret-1", apiKey: null
+    });
+    const rawRow = vdb.raw.prepare("SELECT access_token, refresh_token, id_token FROM accounts WHERE id = ?").get(vAcc.id) as any;
+    ok(String(rawRow.access_token).startsWith("enc1:") && !String(rawRow.access_token).includes("at-secret-1"), "access_token 落库是密文");
+    ok(String(rawRow.refresh_token).startsWith("enc1:") && !String(rawRow.refresh_token).includes("rt-secret-1"), "refresh_token 落库是密文");
+    ok(String(rawRow.id_token).startsWith("enc1:") && !String(rawRow.id_token).includes("it-secret-1"), "id_token 落库是密文");
+    const readBack = getVaultAcc(vdb, vAcc.id)!;
+    eq(readBack.accessToken, "at-secret-1", "读出来是明文 access_token");
+    eq(readBack.refreshToken, "rt-secret-1", "读出来是明文 refresh_token");
+    eq(readBack.idToken, "it-secret-1", "读出来是明文 id_token");
+    updateAccountTokens(vdb, vAcc.id, { accessToken: "at-secret-2", refreshToken: "rt-secret-2" });
+    const rawRow2 = vdb.raw.prepare("SELECT access_token, refresh_token, id_token FROM accounts WHERE id = ?").get(vAcc.id) as any;
+    ok(String(rawRow2.access_token).startsWith("enc1:") && !String(rawRow2.access_token).includes("at-secret-2"), "刷新写回也是密文");
+    eq(getVaultAcc(vdb, vAcc.id)!.accessToken, "at-secret-2", "刷新后读回新令牌");
+    eq(getVaultAcc(vdb, vAcc.id)!.idToken, "it-secret-1", "只改 access/refresh 时 id_token 保持可解");
+
+    /* 密文在账号之间搬家必须解不开（AAD 绑定行 id） */
+    const vAcc2 = createVaultAcc(vdb, { name: "vault2", authMode: "api_key", apiKey: "ak-secret-2" });
+    const raw2 = vdb.raw.prepare("SELECT access_token FROM accounts WHERE id = ?").get(vAcc.id) as any;
+    vdb.raw.prepare("UPDATE accounts SET access_token = ? WHERE id = ?").run(raw2.access_token, vAcc2.id);
+    eq(getVaultAcc(vdb, vAcc2.id)!.accessToken, null, "把密文搬到另一个账号上解不开（AAD 绑定行 id）");
+
+    /* 历史明文自动补加密，且幂等 */
+    vdb.raw.prepare("INSERT INTO accounts (name, auth_mode, access_token, refresh_token, status, weight, created_at, updated_at, last_refresh) VALUES (?,?,?,?, 'active', 1, 1, 1, 1)")
+      .run("legacy", "oauth", "old-plain-at", "old-plain-rt");
+    const migrated = encryptLegacySecrets(vdb);
+    ok(migrated.accounts >= 1, "历史明文账号被补加密");
+    const legacyRow = vdb.raw.prepare("SELECT id, access_token FROM accounts WHERE name = ?").get("legacy") as any;
+    ok(String(legacyRow.access_token).startsWith("enc1:") && !String(legacyRow.access_token).includes("old-plain-at"), "老库明文令牌变成密文");
+    eq(getVaultAcc(vdb, Number(legacyRow.id))!.accessToken, "old-plain-at", "迁移后仍能读回原值");
+    eq(encryptLegacySecrets(vdb).accounts, 0, "迁移是幂等的（第二次不动任何行）");
+
+    /* Key 的透传上游 Key 同样加密 */
+    const vKey = createVaultKey(vdb, { name: "vk", passthroughKey: "sk-upstream-pt" });
+    const rawKey = vdb.raw.prepare("SELECT passthrough_key FROM api_keys WHERE id = ?").get(vKey.key.id) as any;
+    ok(String(rawKey.passthrough_key).startsWith("enc1:") && !String(rawKey.passthrough_key).includes("sk-upstream-pt"), "透传 Key 落库是密文");
+    eq(listVaultKeys(vdb).find((k) => k.id === vKey.key.id)?.passthroughKey, "sk-upstream-pt", "透传 Key 读回是明文");
+
+    /* admin.json 里的自动派发令牌也是密文 */
+    const { ensureAdminToken: ensureVaultAdmin } = await import("#server/tokens.ts");
+    const vcfg = loadConfig({ DATA_DIR: dir, ADMIN_TOKEN: "" });
+    const gen = ensureVaultAdmin(vdb, vcfg);
+    ok(gen.generated && gen.token.startsWith("cgk_"), "自动派发 admin token");
+    const adminFile = fs.readFileSync(path.join(dir, "admin.json"), "utf8");
+    ok(!adminFile.includes(gen.token), "admin.json 里没有明文令牌");
+    eq(ensureVaultAdmin(vdb, vcfg).token, gen.token, "重启后能从密文解回同一令牌");
+
+    vdb.raw.close();
     forgetMasterKey();
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -460,6 +722,24 @@ async function unitTests(): Promise<void> {
     const ticket = issueTicket(db, "test");
     ok(checkTicket(db, ticket), "票据校验通过");
     ok(!checkTicket(db, "nope"), "伪造票据拒绝");
+    /* H4：票据不再永不过期——30 天不活动失效；一直在用最长 90 天 */
+    {
+      const { TICKET_IDLE_SEC, TICKET_MAX_AGE_SEC } = await import("#server/store/admin.ts");
+      const old = Math.floor(Date.now() / 1000) - TICKET_IDLE_SEC - 10;
+      db.raw.prepare("UPDATE panel_tickets SET last_used_at = ?, created_at = ?").run(old, old);
+      ok(!checkTicket(db, ticket), "超过 30 天未使用的票据失效");
+      eq(ticketCount(db), 0, "过期票据直接被删掉（不留死票据）");
+      const maxAge = Math.floor(Date.now() / 1000) - TICKET_MAX_AGE_SEC - 10;
+      const aged = issueTicket(db, "aged");
+      db.raw.prepare("UPDATE panel_tickets SET created_at = ?, last_used_at = ? WHERE hash = ?")
+        .run(maxAge, Math.floor(Date.now() / 1000), crypto.createHash("sha256").update(aged).digest("hex"));
+      ok(!checkTicket(db, aged), "即使一直在用，超过 90 天也必须重新登录");
+      const active = issueTicket(db, "active");
+      db.raw.prepare("UPDATE panel_tickets SET created_at = ? WHERE hash = ?")
+        .run(Math.floor(Date.now() / 1000) - 10 * 24 * 3600, crypto.createHash("sha256").update(active).digest("hex"));
+      ok(checkTicket(db, active), "10 天前签发、仍在用的票据有效");
+      revokeAllTickets(db);
+    }
     setAdminPassword(db, "another-pass-1");
     ok(!checkTicket(db, ticket), "改口令吊销所有票据");
     resetAdmin(db);
@@ -475,6 +755,18 @@ async function unitTests(): Promise<void> {
     const hs = beginHandshake(dir);
     ok(hs.sid.length > 10 && hs.ephemeralPub.length > 40, "拿到 sid 与临时公钥");
     ok(identityFingerprint(dir).includes(" "), "身份指纹按 4 位分组便于核对");
+
+    /* H2：前端必须自己对 identityPub 算指纹，不能信服务端回显的 fingerprint 字段。
+       这里验证算法与服务端一致：SHA-256(SPKI DER) 前 16 字节分组大写。 */
+    {
+      const { spkiFingerprint } = await import("@/crypto/noble-fallback.ts");
+      const spkiDer = Buffer.from(hs.identityPub, "base64");
+      eq(spkiFingerprint(new Uint8Array(spkiDer)), hs.fingerprint, "前端现算的指纹与服务端回显一致");
+      eq(spkiFingerprint(new Uint8Array(spkiDer)), identityFingerprint(dir), "前端现算的指纹与 CLI 显示一致");
+      /* 校验算法本身：与服务端同样用 sha256(spki) 截断分组 */
+      const manual = crypto.createHash("sha256").update(spkiDer).digest("hex").toUpperCase().slice(0, 32).replace(/(.{4})(?!$)/g, "$1 ");
+      eq(spkiFingerprint(new Uint8Array(spkiDer)), manual, "指纹 = SHA-256(SPKI DER) 前 32 hex、4 位一组");
+    }
 
     const ecdh = crypto.createECDH("prime256v1");
     ecdh.generateKeys();
@@ -840,6 +1132,64 @@ async function unitTests(): Promise<void> {
     db.raw.close();
   }
 
+  console.log("\n[unit] 超时兜底（读请求体 / 读上游响应体不会挂死）与冷却单位");
+  {
+    const { EventEmitter } = await import("node:events");
+    const { readRaw } = await import("#server/http/body.ts");
+    const { readDecoded } = await import("#server/upstream/decode.ts");
+
+    /* 客户端发一半不发：readRaw 必须超时报错，而不是永远等 */
+    /* readRaw/readDecoded 的定时器都 unref 了（生产环境别拖着进程不退出）；
+       单测里 setTimeout 的 Promise 本身不占事件循环，必须自己保活，否则进程会"干净地"提前退出 */
+    const keepAlive = setInterval(() => { /* keep event loop alive for unref'd timers */ }, 50);
+    const fakeReq: any = new EventEmitter();
+    fakeReq.destroy = () => { /* nothing */ };
+    const t0 = Date.now();
+    const bodyErr = await readRaw(fakeReq, 1024, 150).then(() => null, (e: any) => e);
+    ok(!!bodyErr && bodyErr.code === "body_timeout", "读客户端请求体超时会报 body_timeout");
+    ok(Date.now() - t0 < 3000, "而且是在超时窗口内返回的，不会挂死");
+
+    /* 上游发完不关连接（keep-alive）：readDecoded 必须空闲超时 */
+    const stream: any = new EventEmitter();
+    stream.destroy = () => { /* nothing */ };
+    const idleErr = await readDecoded(stream, {}, 1024 * 1024, 150).then(() => null, (e: any) => e);
+    ok(!!idleErr && idleErr.code === "upstream_idle_timeout", "读上游响应体空闲超时会报 upstream_idle_timeout");
+
+    /* 流已被别处读空/销毁（end 永远不来）：close 也必须收尾，不能永远 pending */
+    const closed: any = new EventEmitter();
+    closed.destroy = () => { /* nothing */ };
+    const closedP = readDecoded(closed, {}, 1024, 5000).then(() => null, (e: any) => e);
+    closed.emit("close");
+    const closeErr = await closedP;
+    ok(!!closeErr && /closed before end/.test(String(closeErr?.message ?? "")), "上游提前关闭 → readDecoded 立刻 reject（不再二次 await 同一个读空的流）");
+
+    /* 正常结束要能读到数据 */
+    const okStream: any = new EventEmitter();
+    okStream.destroy = () => { /* nothing */ };
+    const got = readDecoded(okStream, {}, 1024, 5000);
+    okStream.emit("data", Buffer.from("hello"));
+    okStream.emit("end");
+    eq((await got).toString("utf8"), "hello", "正常流能完整读出");
+
+    /* scheduler.report 的 cooldown 单位是"相对秒数"：以前调用方传 nowSec()+secs，这里再加一次 nowSec() → 2083 年 */
+    const { openDb: openSdb } = await import("#server/store/db.ts");
+    const { createAccount: mkAcc, getAccount: readAcc } = await import("#server/store/accounts.ts");
+    const { Scheduler } = await import("#server/pool/scheduler.ts");
+    const { loadConfig: loadCfg } = await import("#server/config.ts");
+    const sdir = mkTmp("sched-");
+    const sdb = openSdb(sdir);
+    const sAcc = mkAcc(sdb, { name: "冷却单位", authMode: "api_key", apiKey: "sk-up" });
+    const sch = new Scheduler(sdb, loadCfg({}));
+    const now0 = Math.floor(Date.now() / 1000);
+    sch.report(sAcc.id, "cooldown", 60, "test cooldown");
+    const cd = readAcc(sdb, sAcc.id)!.cooldownUntil;
+    ok(cd >= now0 + 55 && cd <= now0 + 65, "report(cooldown, 60) 的截止时间是 now+60，不是 now+epoch（实际 " + cd + "，now=" + now0 + "）");
+    ok(cd < 2000000000, "冷却截止时间没有跑到 2083 年");
+    sdb.raw.close();
+    fs.rmSync(sdir, { recursive: true, force: true });
+    clearInterval(keepAlive);
+  }
+
   console.log("[unit] 上游错误信息拆壳");
   {
     const { classifyFailure } = await import("#server/pool/exhaustion.ts");
@@ -935,6 +1285,21 @@ async function unitTests(): Promise<void> {
     ok(isHotKey("upstreamProxy") && !isHotKey("transportAlpn"), "upstreamProxy 可热改、transportAlpn 需要重启");
     const overlap = (HOT_KEYS as readonly string[]).filter((k) => (RESTART_KEYS as readonly string[]).includes(k));
     eq(overlap.length, 0, "hot 与 restart 两类键不重叠");
+
+    /* H3：默认只监听回环，不再一启动就暴露到所有网卡 */
+    eq(loadConfig({}).host, "127.0.0.1", "默认 HOST=127.0.0.1（显式 HOST=0.0.0.0 才对外）");
+    eq(loadConfig({ HOST: "0.0.0.0" }).host, "0.0.0.0", "显式 HOST 仍然生效");
+    /* L1：带换行的值不能把配置行注入成新键（JSON 序列化后只是字符串里的 \n） */
+    ok(writeHotValueToFile(file, "updateRepo", "evil/repo\n  adminToken: hacked"), "可疑值能安全回写");
+    const afterInject = loadConfigFile(file);
+    ok(!afterInject.error && afterInject.values.adminToken === "", "换行注入不会多出 adminToken 键");
+    eq(afterInject.values.updateRepo, "evil/repo\n  adminToken: hacked", "值原样保留为字符串");
+    /* M4：日志脱敏 */
+    const { redact } = await import("#server/utils.ts");
+    ok(!redact("出口 http://user:pass@127.0.0.1:1080").includes("pass"), "代理 userinfo 被脱敏");
+    ok(redact("sk-cgw-ABCDEFGHIJKLMNOP").startsWith("sk-cgw-ABCD…"), "网关 Key 只留前缀");
+    ok(!redact("Bearer cgk_abcdefghijklmnop").includes("abcdefghijklmnop"), "Bearer 令牌被脱敏");
+    eq(redact("http://127.0.0.1:10808"), "http://127.0.0.1:10808", "普通地址不受影响");
     /* 死代理必须失败：这里锁死"配了代理却偷偷直连"这个回归 */
     let leaked = false;
     try {
@@ -1537,6 +1902,27 @@ async function smokeTests(): Promise<void> {
   ok(typeof img.data?.[0]?.b64_json === "string", "生图返回 b64_json");
   eq(r.headers.get("x-codex-imagegen-request-id"), "imggen_mock_1", "透传 imagegen request id");
 
+  /* M1：Key 级模型白名单对生图同样生效（gpt-image-2 不在这个 Key 的白名单里） */
+  const imgHitsBefore = mock.hits.filter((h: any) => /\/images\/generations/.test(h.path)).length;
+  r = await fetch(base + "/v1/images/generations", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-image-2", prompt: "a cat" })
+  });
+  const imgDenied = await r.json();
+  eq(r.status, 403, "生图模型不在 Key 白名单 → 403");
+  eq(imgDenied.error?.code, "model_not_allowed", "错误码 model_not_allowed");
+  eq(mock.hits.filter((h: any) => /\/images\/generations/.test(h.path)).length, imgHitsBefore, "被拒的生图请求没有发到上游");
+
+  /* M3：管理令牌不能当 API Key 调 /v1（之前 /v1/usage 还会返回全局汇总） */
+  r = await fetch(base + "/v1/models", { headers: { authorization: "Bearer adm_test" } });
+  eq(r.status, 401, "admin 令牌调 /v1/models → 401");
+  r = await fetch(base + "/v1/usage", { headers: { authorization: "Bearer adm_test" } });
+  eq(r.status, 401, "admin 令牌调 /v1/usage → 401");
+  r = await fetch(base + "/v1/usage", { headers: clientHeaders });
+  eq(r.status, 200, "普通 Key 调 /v1/usage 正常");
+  const usageBody = await r.json();
+  ok(usageBody.today !== undefined && usageBody.summary === undefined, "/v1/usage 只给本 Key 用量，不含全局汇总");
+
   // chat completions（非流式）
   r = await fetch(base + "/v1/chat/completions", {
     method: "POST", headers: clientHeaders,
@@ -1723,6 +2109,88 @@ async function smokeTests(): Promise<void> {
 
   await app3.close();
   await mock3.close();
+
+  /*
+   * 回归：401 后刷新失败，chat 绝不能挂死。
+   * 旧实现把 401 的错误体读掉后，刷新失败又去 await 同一个已经读空的流 → 永远 pending，
+   * 客户端（尤其是 new-api 这种中间层）一直等到超时；日志里只有 4 秒后的 unlogged 占位。
+   */
+  console.log("\n[smoke] 401 刷新失败不挂死（chat / responses）+ 日志落库");
+  {
+    const tmp4 = mkTmp("cgw4-");
+    const mock4 = await startMock({
+      failStatus: 401,
+      failBody: { error: { message: "Provided authentication token is expired. Please try signing in again.", type: "invalid_request_error", param: null, code: "token_expired", status: 401 } }
+    });
+    const app4 = await createApp({
+      PORT: "0", HOST: "127.0.0.1", DATA_DIR: tmp4, UPSTREAM_BASE: mock4.url,
+      IP_CHECK: "off", ADMIN_TOKEN: "adm_test", CG_ENV_FILE: "", CG_CONFIG: path.join(TMPBASE, "test-config.yaml"), LOG_LEVEL: "error",
+      PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999", FINGERPRINT_UA_VERSION: "0.9.0",
+      SSE_IDLE_TIMEOUT_MS: "5000", STREAM_POLICY: "aggregate"
+    });
+    const base4 = "http://" + (await app4.listen(0, "127.0.0.1"));
+    await fetch(base4 + "/panel/api?action=account.create", { method: "POST", headers: admin, body: JSON.stringify({ apiKey: "sk-up" }) });
+    const key4 = await (await fetch(base4 + "/panel/api?action=key.create", { method: "POST", headers: admin, body: JSON.stringify({ name: "t401" }) })).json();
+    const hdr4 = { ...clientHeaders, authorization: "Bearer " + key4.key };
+
+    /* chat：API Key 账号没有 refresh_token，刷新必然失败——旧代码在这里无限等 */
+    const t401 = Date.now();
+    const r4 = await Promise.race([
+      fetch(base4 + "/v1/chat/completions", { method: "POST", headers: hdr4, body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, messages: [{ role: "user", content: "hi" }] }) }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 4000))
+    ]);
+    ok(r4 !== null, "chat 401+刷新失败：4 秒内返回，没有挂死（旧实现会永远 pending）");
+    if (r4) {
+      const j4 = await (r4 as any).json();
+      eq((r4 as any).status, 401, "chat 把上游 401 原样回给客户端");
+      eq(j4.error?.code, "token_expired", "错误码带出上游 token_expired（不是笼统 500）");
+      ok(Date.now() - t401 < 4000, "而且是真的很快返回");
+    }
+
+    /* chat 已经把账号冷却 10 分钟；先解除冷却，让 responses 自己走一遍 401 → 刷新失败 → 回 401 的路径 */
+    await fetch(base4 + "/panel/api?action=account.update", {
+      method: "POST", headers: admin, body: JSON.stringify({ id: 1, action: "revive" })
+    });
+    /* responses：同一账号 401 后刷新失败 → 冷却 10 分钟（相对秒数），并把上游 401 原样回给客户端
+       （以前 refresh 失败后 continue 到"没有可用账号"变成 503，中间层看不到真实原因） */
+    const rr4 = await fetch(base4 + "/v1/responses", { method: "POST", headers: hdr4, body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: [] }) });
+    const rr4j = await rr4.json();
+    eq(rr4.status, 401, "responses 刷新失败时把上游 401 原样返回（不是含糊的 503）");
+    eq(rr4j.error?.code, "token_expired", "responses 错误码也带出 token_expired");
+    ok(!!rr4j.error, "responses 有结构化错误体");
+    await new Promise((res2) => setTimeout(res2, 200));
+    const acc4 = ((await (await fetch(base4 + "/panel/api?action=accounts", { headers: admin })).json()).accounts ?? [])[0];
+    const now4 = Math.floor(Date.now() / 1000);
+    ok(acc4.cooldownUntil > now4 && acc4.cooldownUntil < now4 + 3600, "401 后冷却截止时间在 now+10 分钟内（不是 2083 年）：" + acc4.cooldownUntil);
+
+    /* 日志：401 的 chat 必须有真实一行（errorCode=token_expired），不能只剩 unlogged 占位 */
+    await new Promise((res2) => setTimeout(res2, 500));
+    const logs4 = ((await (await fetch(base4 + "/panel/api?action=logs&limit=50", { headers: admin })).json()).logs ?? []);
+    const chat401 = logs4.find((x: any) => x.protocol === "chat" && x.status === 401);
+    ok(!!chat401, "401 的 chat 请求有真实日志行");
+    eq(chat401?.errorCode, "token_expired", "日志 errorCode 是上游 token_expired");
+    eq(chat401?.outcome, "upstream_error", "日志 outcome=upstream_error");
+    ok(!!String(chat401?.detail ?? "").includes("stream=1"), "chat 日志带请求摘要（stream/msgs/tools）");
+
+    /* /v1/models 与 /v1/models/:id 进日志（以前完全不记；:id 还引用了未定义的 startedAt） */
+    const m4 = await fetch(base4 + "/v1/models", { headers: { authorization: "Bearer " + key4.key } });
+    eq(m4.status, 200, "GET /v1/models 正常 200");
+    const m4b = await fetch(base4 + "/v1/models/no-such-model", { headers: { authorization: "Bearer " + key4.key } });
+    eq(m4b.status, 404, "GET /v1/models/:id 不存在 → 404（不再 ReferenceError 空 500）");
+    await fetch(base4 + "/v1/usage", { headers: { authorization: "Bearer " + key4.key } }).then((x) => x.text());
+    await new Promise((res2) => setTimeout(res2, 300));
+    const logs4b = ((await (await fetch(base4 + "/panel/api?action=logs&limit=100", { headers: admin })).json()).logs ?? []);
+    ok(logs4b.some((x: any) => x.protocol === "models" && x.status === 200), "GET /v1/models 进了请求日志");
+    ok(logs4b.some((x: any) => x.protocol === "models" && x.status === 404 && x.errorCode === "model_not_found"), "GET /v1/models/:id 的 404 也进日志");
+    ok(logs4b.some((x: any) => x.protocol === "usage"), "GET /v1/usage 进了请求日志");
+    const unlogged4 = logs4b.filter((x: any) => x.errorCode === "unlogged");
+    if (unlogged4.length) console.log("  [debug] unlogged：" + unlogged4.map((x: any) => x.protocol + "/" + x.sub).join(" | "));
+    eq(unlogged4.length, 0, "401 / models / usage 场景没有 unlogged 占位残留");
+
+    await app4.close();
+    await mock4.close();
+    fs.rmSync(tmp4, { recursive: true, force: true });
+  }
 }
 
 export async function runAll(): Promise<{ pass: number; fail: number; failures: string[] }> {

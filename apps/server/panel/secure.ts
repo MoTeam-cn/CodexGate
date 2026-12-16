@@ -28,6 +28,48 @@ export interface SecureHandle {
 
 const ENVELOPE_MAX = 8 * 1024 * 1024;
 
+/**
+ * 登录/初始化口令的失败限流（进程内，按来源 IP）。
+ * 通道虽然是加密的，但任何人都能自己发起握手后枚举口令；scrypt 只让每次尝试变慢，
+ * 不加限流就可以被无成本地持续尝试。这里 15 分钟内连续失败 8 次锁 15 分钟。
+ */
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS = 8;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const loginFails = new Map<string, { count: number; first: number; lockedUntil: number }>();
+
+function clientKey(req: IncomingMessage): string {
+  return String(req.socket?.remoteAddress ?? "unknown");
+}
+
+function loginLocked(req: IncomingMessage): number {
+  const k = clientKey(req);
+  const st = loginFails.get(k);
+  if (!st) return 0;
+  const now = Date.now();
+  if (st.lockedUntil > now) return Math.ceil((st.lockedUntil - now) / 1000);
+  if (now - st.first > LOGIN_WINDOW_MS) loginFails.delete(k);
+  return 0;
+}
+
+function noteLoginFailure(req: IncomingMessage): void {
+  const k = clientKey(req);
+  const now = Date.now();
+  const st = loginFails.get(k) ?? { count: 0, first: now, lockedUntil: 0 };
+  if (now - st.first > LOGIN_WINDOW_MS) { st.count = 0; st.first = now; }
+  st.count++;
+  if (st.count >= LOGIN_MAX_FAILS) { st.lockedUntil = now + LOGIN_LOCK_MS; st.count = 0; st.first = now; }
+  loginFails.set(k, st);
+  if (loginFails.size > 2000) {
+    /* 防内存膨胀：清掉已经过期的记录 */
+    for (const [key, v] of loginFails) if (v.lockedUntil <= now && now - v.first > LOGIN_WINDOW_MS) loginFails.delete(key);
+  }
+}
+
+function noteLoginSuccess(req: IncomingMessage): void {
+  loginFails.delete(clientKey(req));
+}
+
 export function createSecureApi(ctx: AppContext): SecureHandle {
   const { db, cfg } = ctx;
   const dataDir = cfg.dataDir;
@@ -96,6 +138,11 @@ export function createSecureApi(ctx: AppContext): SecureHandle {
           fail(409, "already_initialized", "系统已经初始化过了；忘记口令用 cli.ts reset-key 重置");
           return;
         }
+        const lockSec = loginLocked(req);
+        if (lockSec > 0) {
+          fail(429, "too_many_attempts", "尝试次数过多，请 " + Math.ceil(lockSec / 60) + " 分钟后再试");
+          return;
+        }
         const password = String(params.password ?? "");
         if (password.length < 8) {
           fail(400, "weak_password", "口令至少 8 位");
@@ -109,6 +156,7 @@ export function createSecureApi(ctx: AppContext): SecureHandle {
         }
         const raw = issueTicket(db, "初始化");
         markAuthed(session, raw);
+        noteLoginSuccess(req);
         ctx.log.info("面板完成初始化（口令已设置，哈希存库）");
         reply(200, { ok: true, ticket: raw });
         return;
@@ -121,10 +169,18 @@ export function createSecureApi(ctx: AppContext): SecureHandle {
         }
         const password = typeof params.password === "string" ? params.password : "";
         if (password) {
-          if (!verifyAdminPassword(db, password)) {
-            fail(401, "bad_password", "口令不对");
+          const lockSec = loginLocked(req);
+          if (lockSec > 0) {
+            fail(429, "too_many_attempts", "尝试次数过多，请 " + Math.ceil(lockSec / 60) + " 分钟后再试");
             return;
           }
+          if (!verifyAdminPassword(db, password)) {
+            noteLoginFailure(req);
+            const left = LOGIN_MAX_FAILS - (loginFails.get(clientKey(req))?.count ?? 0);
+            fail(401, "bad_password", "口令不对" + (left > 0 && left <= 3 ? "（再错 " + left + " 次会暂时锁定）" : ""));
+            return;
+          }
+          noteLoginSuccess(req);
           const raw = issueTicket(db, "登录");
           markAuthed(session, raw);
           reply(200, { ok: true, ticket: raw });
@@ -155,9 +211,11 @@ export function createSecureApi(ctx: AppContext): SecureHandle {
         const current = String(params.current ?? "");
         const next = String(params.next ?? "");
         if (!verifyAdminPassword(db, current)) {
+          noteLoginFailure(req);
           fail(401, "bad_password", "当前口令不对");
           return;
         }
+        noteLoginSuccess(req);
         if (next.length < 8) {
           fail(400, "weak_password", "新口令至少 8 位");
           return;

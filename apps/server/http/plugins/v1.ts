@@ -1,7 +1,7 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { authenticate, apiKeyOf } from "#server/auth.ts";
+import { authenticate } from "#server/auth.ts";
 import { sendError, sendJson } from "#server/http/respond.ts";
 import { raw } from "#server/http/raw.ts";
 import { handleResponses } from "#server/routes/responses.ts";
@@ -9,7 +9,6 @@ import { handleChat } from "#server/routes/chat.ts";
 import { handleImages } from "#server/routes/images.ts";
 import { handleModels } from "#server/routes/models.ts";
 import { usageToday } from "#server/store/keys.ts";
-import { tokenSummary } from "#server/store/logs.ts";
 import { newRequestId } from "#server/ids.ts";
 import { bindReqId, ensureLogged } from "#server/store/reqlog.ts";
 import { insertRequestLog } from "#server/store/logs.ts";
@@ -34,7 +33,41 @@ function withLogging(ctx: AppContext, req: IncomingMessage, res: ServerResponse,
       userAgent: String(req.headers["user-agent"] ?? "")
     });
   });
-  void run(startedAt);
+  /*
+   * 兜住 handler 里任何逃逸的异常。以前这里直接 void run()，异常被 promise 吞掉：
+   * 客户端既拿不到响应也拿不到错误，只能等到自己超时 —— 这就是"一直没有响应"。
+   */
+  void run(startedAt).catch((e: any) => {
+    const msg = String(e?.message ?? e);
+    try {
+      ctx.log.error("请求处理异常 protocol=" + protocol + " req=" + rid + ": " + msg);
+      ctx.runtimeLog.add("error", "请求处理异常 " + protocol + ": " + msg.slice(0, 180));
+    } catch { /* ignore */ }
+    try {
+      insertRequestLog(ctx.db, {
+        reqId: rid, ts: nowSec(), protocol, status: 502, outcome: "upstream_error",
+        errorCode: "handler_error", latencyMs: Date.now() - startedAt,
+        clientIp: String(req.socket?.remoteAddress ?? ""), userAgent: String(req.headers["user-agent"] ?? ""),
+        detail: ("网关内部异常：" + msg).slice(0, 600)
+      });
+    } catch { /* ignore */ }
+    try {
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(502, { "content-type": "application/json; charset=utf-8", "x-request-id": rid });
+        res.end(JSON.stringify({
+          error: {
+            message: "网关处理异常：" + msg.slice(0, 200),
+            type: "server_error",
+            code: "handler_error",
+            request_id: rid
+          },
+          request_id: rid
+        }));
+      } else if (!res.writableEnded) {
+        try { res.end(); } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+  });
 }
 
 function unauthorized(res: ServerResponse, reason = "invalid_api_key"): void {
@@ -102,6 +135,8 @@ export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V
       });
       return null;
     }
+    /* 供路由写日志时带上 keyId（models 这类不经过 scheduler 的 GET 也能量化到 Key） */
+    (req as any).__cgwKeyId = result.state.apiKey?.id ?? null;
     return result.state;
   };
 
@@ -145,38 +180,45 @@ export default fp<V1Options>(async function v1Plugin(f: FastifyInstance, opts: V
     })
   }, async () => {});
 
+  /* GET 也走 withLogging：以前 /v1/models 完全不进日志（面板上"客户端明明来拉过目录"却查不到） */
   f.get("/v1/models", {
     onRequest: raw(async (req, res) => {
-      const startedAt = Date.now();
-      if (!gate(res, req, "models", startedAt)) return;
-      await handleModels(ctx, req, res);
+      withLogging(ctx, req, res, "models", async (startedAt) => {
+        if (!gate(res, req, "models", startedAt)) return;
+        await handleModels(ctx, req, res);
+      });
     })
   }, async () => {});
 
   f.get("/v1/models/*", {
     onRequest: raw(async (req, res) => {
-      if (!gate(res, req, "models", startedAt)) return;
-      await handleModels(ctx, req, res);
+      withLogging(ctx, req, res, "models", async (startedAt) => {
+        /* 以前这里引用了未定义的 startedAt → ReferenceError，客户端拿到空 500 且什么都不记 */
+        if (!gate(res, req, "models", startedAt)) return;
+        await handleModels(ctx, req, res);
+      });
     })
   }, async () => {});
 
   f.get("/v1/usage", {
-    schema: {
-      response: {
-        200: {
-          type: "object",
-          additionalProperties: true,
-          properties: { keyId: { type: "integer" }, today: { type: "object", additionalProperties: true } }
-        }
-      }
-    }
-  }, async (request, reply) => {
-    const result = authenticate(ctx.db, ctx.cfg, request.raw);
-    if (!result.state) return reply.code(401).send({ error: { message: "无效的网关 Key", type: "authentication_error", code: result.reason } });
-    const key = apiKeyOf(result.state);
-    if (key) return reply.send({ keyId: key.id, today: usageToday(ctx.db, key.id) });
-    return reply.send({ summary: tokenSummary(ctx.db, 24) });
-  });
+    onRequest: raw(async (req, res) => {
+      withLogging(ctx, req, res, "usage", async (startedAt) => {
+        if (!gate(res, req, "usage", startedAt)) return;
+        /* 只按 Key 返回自己的用量；全局汇总只留在面板里看（admin 令牌不能调 /v1） */
+        const keyId = Number((req as any).__cgwKeyId ?? 0);
+        const body = { keyId, today: usageToday(ctx.db, keyId) };
+        const detail = "key=" + keyId;
+        const started = startedAt;
+        insertRequestLog(ctx.db, {
+          reqId: String((req as any).__cgwReqId ?? ""), ts: nowSec(), protocol: "usage",
+          status: 200, outcome: "ok", errorCode: "", latencyMs: Date.now() - started,
+          keyId, clientIp: String(req.socket?.remoteAddress ?? ""),
+          userAgent: String(req.headers["user-agent"] ?? ""), detail
+        });
+        sendJson(res, 200, body);
+      });
+    })
+  }, async () => {});
 
   /* 网关不存响应（store=false），这个入口只用于给出明确错误 */
   for (const p of ["/v1/responses", "/v1/responses/*"]) {

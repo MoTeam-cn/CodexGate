@@ -16,10 +16,10 @@ jobs:
         with:
           node-version: "24"
       - name: 后端依赖
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: 前端构建
         run: |
-          npm --prefix web install --no-audit --no-fund
+          npm --prefix web ci --no-audit --no-fund
           npm --prefix web run build
       - name: 测试（静态 + 单元 + 端到端）
         run: node --import ./test/register-alias.mjs test/run-all.ts

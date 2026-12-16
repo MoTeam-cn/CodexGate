@@ -66,6 +66,9 @@ export function identityFingerprint(dataDir: string): string {
   return groupFingerprint(loadIdentity(dataDir).fingerprint);
 }
 
+/** 会话表上限：不设上限的话，匿名刷 GET /api/handshake 就能把内存撑爆（每次 30 分钟才过期） */
+const MAX_SESSIONS = 4096;
+
 function prune(): void {
   const now = Date.now();
   for (const [sid, s] of sessions) {
@@ -73,6 +76,13 @@ function prune(): void {
       sessions.delete(sid);
       pending.delete(sid);
     }
+  }
+  while (sessions.size >= MAX_SESSIONS) {
+    /* Map 按插入顺序迭代：淘汰最早的会话（连同它的 pending 公钥） */
+    const oldest = sessions.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    sessions.delete(oldest);
+    pending.delete(oldest);
   }
 }
 

@@ -9,7 +9,7 @@ FROM node:24-bookworm-slim AS web
 WORKDIR /build/web
 # 先只拷依赖清单，命中缓存
 COPY apps/web/package.json apps/web/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY apps/web/ ./
 RUN npm run build
 
@@ -17,7 +17,7 @@ RUN npm run build
 FROM node:24-bookworm-slim AS deps
 WORKDIR /build
 COPY apps/package.json apps/package-lock.json* ./
-RUN npm install --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund
 
 # ---- 3. 运行时 ----
 FROM node:24-bookworm-slim

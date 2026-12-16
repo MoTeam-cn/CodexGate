@@ -30,7 +30,9 @@ http://<host>:8787/v1               客户端 API（根域）
 
 - 存储：`panel_admin(salt, hash, updated_at)`，scrypt N=2^15 / r=8 / p=1
 - **不可逆**：服务端也拿不回明文，所以没有"找回口令"这种东西
-- 老版本的 `ADMIN_TOKEN` 环境变量仍被 `/panel/api` 接受，只给自动化/CI 用，正常部署不要设
+- `ADMIN_TOKEN` 环境变量/旧版 `X-Admin-Token` 仍被 `/panel/api` 接受，**只给本机自动化/CI 用**；正常部署不要设。
+  它不能当 `/v1` 的 API Key 用，只能访问旧动作式 `/panel/api?action=`（且该入口只接受本机回环请求）
+- 首次自动派发的 `admin.json` 令牌用 `master.key` 加密落盘（AAD=`admin:token`），日志里只打印一次
 
 ## 2. 忘记口令 / 重置
 
@@ -62,7 +64,9 @@ node server/cli.ts reset-all --yes  # 彻底重来：清数据库 + 主密钥 + 
 ```
 
 - 会话密钥 30 分钟闲置过期；`sid` 失效时前端自动重新握手一次
-- **身份指纹钉在 localStorage**（类似 ssh known_hosts）：指纹变了浏览器直接拒绝连接
+- **身份指纹钉在 localStorage**（类似 ssh known_hosts）：指纹变了浏览器直接拒绝连接。
+  指纹由浏览器对 `identityPub`（SPKI DER）**本地现算** SHA-256 后取前 16 字节分组，不信服务端回显的
+  `fingerprint` 字段（否则中间人同步改回显值就能绕过 pin）
 - 请求头里没有任何令牌；`action / query / body / ticket` 全在密文里
 - 身份密钥落盘 `data/identity.json`（0600），签名用 `ieee-p1363` 格式（WebCrypto 只认这个）
 - 信封布局固定为 **「密文 || 16 字节 tag」**（WebCrypto 的 AES-GCM 原生布局）。早期把 tag 放在前面，
@@ -74,6 +78,9 @@ node server/cli.ts reset-all --yes  # 彻底重来：清数据库 + 主密钥 + 
 - 首次访问仍是 TOFU：如果第一次就被主动中间人接管，指纹会被钉错。要彻底解决就上 TLS
   （反代 Caddy/Nginx，或用自带证书），那时这层是 TLS 之外的额外一层。
 - 明文 HTTP 下，中间人能看见"你访问了 8787 端口"，但看不见口令与任何业务数据。
+- 默认只监听 `127.0.0.1`；`HOST=0.0.0.0` 时公网能看到面板 HTML（不含秘密），但 TOFU 首连可被在途攻击者
+  利用 —— 对公网请把面板放在 HTTPS 反代/内网后面。
+- `X-Forwarded-Proto` 只在来源是本机回环（反代）时采信，直连客户端伪造它不再影响安全头判断。
 
 ## 3.1 内网 HTTP 也能用（不需要 HTTPS）
 
@@ -95,8 +102,12 @@ COOP/CORP 对非安全上下文无效，浏览器只是提醒一句，**不影�
 
 ## 4. 落盘加密
 
-- `data/master.key`（32 字节，0600）加密敏感字段（账号 access/refresh token、API Key 明文）
-- 算法 AES-256-GCM，AAD 绑定记录位置（`accounts:3:access_token`），密文搬家会解不开
+- `data/master.key`（32 字节，0600）加密敏感字段：账号 `access_token` / `refresh_token` / `id_token` /
+  API Key 账号的上游 `api_key`、网关 Key 的透传上游 Key（`passthrough_key`）、`admin.json` 里的管理令牌
+- 算法 AES-256-GCM，AAD 绑定记录位置（`accounts:3:access_token`、`api_keys:passthrough_key`、
+  `admin:token`），密文在行/列之间搬家都会解不开
+- 兼容老库：启动时把还是明文的令牌自动补加密（幂等；损坏的密文不动，读取端按"解不开返回空"处理）
+- `identity.json`（身份私钥）、`master.key` 权限 0600；`admin.json` 里只有密文
 - 诚实的边界：主密钥与数据库在同一台机器，拿到整盘的人仍能解开；要更强就用容器 secret 或 KMS
 
 ## 5. 三种身份的边界
@@ -104,5 +115,6 @@ COOP/CORP 对非安全上下文无效，浏览器只是提醒一句，**不影�
 | 身份 | 用途 | 存储 |
 |---|---|---|
 | 面板口令 | 登录控制台 | scrypt 哈希（不可逆） |
-| 面板票据 | 免重复输入口令（30 天，改口令即吊销） | 服务端存 sha256 |
+| 面板票据 | 免重复输入口令（30 天不活动失效；一直在用最长 90 天；改口令即吊销） | 服务端存 sha256 |
+| `ADMIN_TOKEN` / `admin.json` | 本机自动化/CI 调旧 `/panel/api?action=`；**不能**调 `/v1` | 环境变量 / 哈希 + 加密文件 |
 | `sk-cgw-*` API Key | 调 `/v1` 网关 | 服务端存哈希 + 前缀 |

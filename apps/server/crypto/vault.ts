@@ -12,21 +12,23 @@ import path from "node:path";
  * 面板登录口令不在这里 —— 它是单向 scrypt 哈希，忘了只能重置。
  */
 const KEY_FILE = "master.key";
-let cached: Buffer | null = null;
+/** 缓存必须绑定 dataDir：测试/多数据目录场景下换目录不能继续用上一个目录的密钥 */
+let cached: { dir: string; key: Buffer } | null = null;
 
 function loadKey(dataDir: string): Buffer {
-  if (cached) return cached;
-  const file = path.join(dataDir, KEY_FILE);
+  const dir = path.resolve(dataDir);
+  if (cached && cached.dir === dir) return cached.key;
+  const file = path.join(dir, KEY_FILE);
+  let key: Buffer;
   if (fs.existsSync(file)) {
-    const raw = fs.readFileSync(file);
-    if (raw.length !== 32) throw new Error("master.key 长度不对（应为 32 字节），请重置系统");
-    cached = raw;
-    return cached;
+    key = fs.readFileSync(file);
+    if (key.length !== 32) throw new Error("master.key 长度不对（应为 32 字节），请重置系统");
+  } else {
+    fs.mkdirSync(dir, { recursive: true });
+    key = crypto.randomBytes(32);
+    fs.writeFileSync(file, key, { mode: 0o600 });
   }
-  fs.mkdirSync(dataDir, { recursive: true });
-  const key = crypto.randomBytes(32);
-  fs.writeFileSync(file, key, { mode: 0o600 });
-  cached = key;
+  cached = { dir, key };
   return key;
 }
 

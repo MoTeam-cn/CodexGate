@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { configFilePath, loadConfigFile } from "#server/config-file.ts";
 import { loadConfig } from "#server/config.ts";
@@ -77,6 +78,13 @@ try {
       process.exit(1);
     }
     const { dataDir, db } = resolveCtx();
+    /* 防手滑：DATA_DIR 被误配成盘符根、用户主目录、系统目录时，删库等于删系统 */
+    const normalized = path.resolve(dataDir);
+    const forbidden = [path.parse(normalized).root, os.homedir(), process.cwd()].map((p) => path.resolve(p));
+    if (forbidden.includes(normalized) || normalized.length < 8 || /^[a-z]:\\?$/i.test(normalized)) {
+      console.error("拒绝执行：数据目录 " + normalized + " 看起来是盘符根/主目录/当前目录，不像 CodexGate 的 data 目录。请显式设 DATA_DIR。");
+      process.exit(1);
+    }
     db.raw.close();
     const keepConfig = argv.includes("--keep-config");
     for (const entry of fs.readdirSync(dataDir)) {

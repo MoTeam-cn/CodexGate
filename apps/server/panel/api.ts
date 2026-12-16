@@ -15,7 +15,7 @@ import { probeResults, runProbe } from "#server/audit/probe.ts";
 import { probeImage } from "#server/audit/image-probe.ts";
 import { parseUsageSnapshot } from "#server/pool/usage.ts";
 import { createLogger } from "#server/logger.ts";
-import { nowSec, uuidv4 } from "#server/utils.ts";
+import { nowSec, redact, uuidv4 } from "#server/utils.ts";
 import type { AppContext } from "#server/context.ts";
 
 const EDITS: Record<string, string> = {
@@ -380,6 +380,14 @@ export async function handlePanelApi(
         }
         const before = (cfg as any)[key];
         const typed = coerceValue(before, value);
+        /* 更新源必须 https：防管理员误把 updateApiBase 指到内网明文/任意地址（SSRF 面） */
+        if (key === "updateApiBase") {
+          const u = String(typed ?? "").trim();
+          if (!/^https:\/\//i.test(u)) {
+            sendError(res, { status: 400, code: "invalid_update_base", message: "更新源地址必须以 https:// 开头（例：https://api.github.com 或 https://gh-proxy.com/https://api.github.com）" });
+            return;
+          }
+        }
         (cfg as any)[key] = typed;
         /* 落库：面板覆盖层，重启后仍然生效（优先于 config.yaml） */
         setSetting(db, "hot." + key, Array.isArray(typed) ? typed.join(",") : String(typed));
@@ -389,7 +397,7 @@ export async function handlePanelApi(
           const { closeH2Sessions } = await import("#server/upstream/h2.ts");
           closeH2Sessions();
         }
-        ctx.log.info("配置热更新 " + key + " = " + JSON.stringify(typed) + (wroteFile ? "（已同步 config.yaml）" : "（已落库）"));
+        ctx.log.info("配置热更新 " + key + " = " + redact(JSON.stringify(typed)) + (wroteFile ? "（已同步 config.yaml）" : "（已落库）"));
         sendJson(res, 200, { ok: true, key, value: typed, persisted: wroteFile ? "config.yaml+db" : "db" });
         return;
       }

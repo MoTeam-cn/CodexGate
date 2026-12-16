@@ -87,13 +87,25 @@ export function issueTicket(db: Db, label = "panel"): string {
   return raw;
 }
 
+/** 票据有效期：30 天不活动即失效；即便一直在用，最长也只能活 90 天（之后需重新登录） */
+export const TICKET_IDLE_SEC = 30 * 24 * 3600;
+export const TICKET_MAX_AGE_SEC = 90 * 24 * 3600;
+
 export function checkTicket(db: Db, raw: string): boolean {
   if (!raw) return false;
   ensure(db);
+  const now = Math.floor(Date.now() / 1000);
   const hash = hashTicket(raw);
-  const row = db.raw.prepare("SELECT id FROM panel_tickets WHERE hash = ?").get(hash) as any;
+  const row = db.raw.prepare("SELECT id, created_at, last_used_at FROM panel_tickets WHERE hash = ?").get(hash) as any;
   if (!row) return false;
-  db.raw.prepare("UPDATE panel_tickets SET last_used_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000), row.id);
+  const lastUsed = Number(row.last_used_at || 0);
+  const createdAt = Number(row.created_at || 0);
+  if (now - lastUsed > TICKET_IDLE_SEC || now - createdAt > TICKET_MAX_AGE_SEC) {
+    /* 过期即删：不留死票据在库里 */
+    db.raw.prepare("DELETE FROM panel_tickets WHERE id = ?").run(row.id);
+    return false;
+  }
+  db.raw.prepare("UPDATE panel_tickets SET last_used_at = ? WHERE id = ?").run(now, row.id);
   return true;
 }
 

@@ -5,6 +5,7 @@ import {
   gcmEncrypt,
   generateKeypair,
   hkdfSha256,
+  spkiFingerprint,
   verifyEcdsaP256
 } from "@/crypto/noble-fallback.ts";
 
@@ -172,12 +173,15 @@ export async function ensureChannel(): Promise<HandshakeState> {
   const sigOk = await verifyIdentity(info.identityPub, signed, info.signature);
   if (!sigOk) throw new Error(tSrc("服务端身份签名校验失败（可能被中间人替换）"));
 
+  /* 指纹必须由本地对 identityPub 现算：回显的 info.fingerprint 可被中间人同步篡改 */
+  const actualFingerprint = spkiFingerprint(b64ToBytes(info.identityPub));
+
   /* TOFU 钉指纹：第一次记住，之后必须一致 */
   const pinned = localStorage.getItem(PIN_KEY);
-  if (pinned && pinned !== info.fingerprint) {
+  if (pinned && pinned !== actualFingerprint) {
     throw new Error(tSrc("服务器身份指纹变了（可能是中间人，或系统被重置过）。核对无误后可在登录页选择『信任新指纹』。 "));
   }
-  if (!pinned) localStorage.setItem(PIN_KEY, info.fingerprint);
+  if (!pinned) localStorage.setItem(PIN_KEY, actualFingerprint);
 
   let clientPub: Uint8Array;
   let priv: any;
@@ -201,7 +205,7 @@ export async function ensureChannel(): Promise<HandshakeState> {
   const key = await deriveSessionKey(priv, info.ephemeralPub, info.sid);
   state = {
     sid: info.sid,
-    fingerprint: info.fingerprint,
+    fingerprint: actualFingerprint,
     initialized: info.initialized,
     backend: hasWebCrypto ? "webcrypto" : "noble",
     key

@@ -41,7 +41,7 @@
 
 - 路由正常收尾会写一条（含 model 实锤、六维 usage、引擎信号）
 - **网关自己拒绝的请求也会写**：鉴权失败、接口白名单、出口不可用、`stream_required`、模型不允许、上下文超限…
-- 万一还有哪条分支忘了写，`/v1` 会在响应关闭后 1.5 秒再确认一次，没有就补一条
+- 万一还有哪条分支忘了写，`/v1` 会在响应关闭后 4 秒再确认一次，没有就补一条
   `outcome=client_error, errorCode=unlogged` 的 auto 日志（一眼能看出是哪个路径漏了）
 - 写日志失败本身也不会把请求打挂（会打一行 `[cgw] 写请求日志失败` 到 stderr）
 
@@ -66,6 +66,20 @@
 
 账号列表新增「令牌」列：有效 / 即将过期 / 已过期 / 不可刷新，tooltip 里有精确到期时间、剩余时长、上次刷新时间；行内还有「刷新令牌」按钮（想立刻换票时用）。
 
+## 套 new-api / 其他聚合网关（超时与"日志里没有"的说明）
+
+new-api、one-api 这类中间层会先接你的客户端，再把请求转给 CodexGate。能通，但有三件事要对齐：
+
+| 现象 | 原因 | 怎么办 |
+|---|---|---|
+| 403/400 `invalid_client_identity` | new-api 以 `Go-http-client/1.1`、不带 `originator` 转发，过不了 Codex 指纹守卫 | 给 new-api 单独发一个 Key，并把「Codex 指纹」关掉（`useCodexFingerprint: false`）；或把它当普通 OpenAI 客户端，用 `guardMode=lenient` |
+| 400 `stream_required` | new-api 默认请求非流式，而本网关只认 `stream: true` | 在 new-api 渠道里勾选「流式」，或把本网关的 `streamPolicy` 设为 `aggregate`（由网关把 SSE 聚合成 JSON） |
+| 一直等到超时、日志里查不到 | **0.4.23 及更早的真实 bug**：上游 401 后刷新令牌失败，代码重复去读已被消费的上游响应流，Promise 永不结束；客户端等到断开，日志只剩 4 秒后的 `unlogged` 占位 | 升级到 0.4.24+：401 会立刻返回上游错误、强制刷新后只重试一次、失败即按冷却处理，日志里是一条真实记录 |
+
+接法：new-api 里用 **OpenAI 类型**渠道，Base URL 填 CodexGate 根地址（`http://127.0.0.1:8787`），
+Key 填 `sk-cgw-*`。**不要**选 new-api 的 codex 渠道类型——它会把 Base URL 拼上
+`/backend-api/codex/responses`，那是直连 ChatGPT 上游用的路径，网关没有这个地址。
+
 ## 多语言
 
 面板支持中文 / English 切换（顶栏右侧），选择记在 localStorage；naive-ui 组件内部文案、日期格式也跟着切。
@@ -82,7 +96,7 @@ apps/web/src/i18n/en.ts   英文词典（测试会强制两边键一致）
 Docker（镜像在 GHCR，基于 `node:24-bookworm-slim`）：
 
 ```bash
-docker run -d --name codexgate -p 8787:8787 \
+docker run -d --name codexgate -p 127.0.0.1:8787:8787 \
   -v codexgate-data:/data --restart unless-stopped \
   ghcr.io/moteam-cn/codexgate:latest
 ```
@@ -109,7 +123,18 @@ npm start          # Windows 也可以直接双击 start.cmd
 | `/{panelPath}/api` | 面板接口（加密信封） |
 
 `panelPath` 可配（`PANEL_PATH` 或 config.yaml），面板与接口一起搬走，根域不放面板。
-NaN
+
+## 监听地址与公网暴露（重要）
+
+默认 **只监听 `127.0.0.1:8787`**，局域网/公网都连不进来。要手机或别的机器访问：
+
+- 可信内网直连：显式设 `HOST=0.0.0.0`，面板仍走 ECDH+AES-GCM 通道（首次连接的 TOFU 信任需要自己核对指纹）
+- 对公网提供 `/v1`：**务必**放 HTTPS 反代（Caddy/Nginx）后面，只把 `/v1/*` 暴露出去；面板不要直接对公网
+- Docker compose 默认也只绑宿主机回环（`127.0.0.1:8787:8787`），要局域网直连再改成 `0.0.0.0:8787:8787`
+
+落盘加密现在是真的：账号 access/refresh/id_token、API Key 账号的上游 Key、Key 的透传上游 Key、`admin.json`
+里的管理令牌都用 `data/master.key` AES-256-GCM 加密（AAD 绑定行/列）；老库启动时自动把明文补成密文。
+完整审计结论与逐条修复见 [docs/security-audit-2026-12-16.md](docs/security-audit-2026-12-16.md)。
 
 ## 配置
 

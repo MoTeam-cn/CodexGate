@@ -10,8 +10,6 @@ export interface PanelStaticOptions {
   panelPath: string;
   /** 构建产物目录（apps/web/dist） */
   distDir: string;
-  /** 未构建时的回退页（server/panel/panel.html） */
-  fallbackHtml: string;
 }
 
 /**
@@ -29,13 +27,14 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
   f.get(base, async (_request, reply) => reply.code(302).header("location", base + "/").send());
 
   if (!built) {
+    /*
+     * 没有构建产物时只给纯文本说明，不再回退到 server/panel/panel.html：
+     * 那个旧页面用 x-admin-token 明文调接口，等于绕过 ECDH 通道与票据（审计 M5）。
+     */
     f.get(base + "/", async (_request, reply) => {
-      if (!fs.existsSync(opts.fallbackHtml)) {
-        return reply.code(500).type("text/plain; charset=utf-8").send("面板未构建：在 apps/web 里 npm install && npm run build");
-      }
-      reply.raw.getHeader("content-type") ?? reply.type("text/html; charset=utf-8");
-      applyHtmlHeaders(reply.raw);
-      return reply.send(fs.readFileSync(opts.fallbackHtml));
+      return reply.code(503).type("text/plain; charset=utf-8").send(
+        "面板未构建：在 apps/web 里执行 npm install && npm run build；或用 Docker 镜像（已内置构建产物）。"
+      );
     });
     return;
   }
@@ -50,7 +49,7 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
        所以缓存头必须在这个钩子里设（路由处理器根本碰不到这些请求） */
     setHeaders: (reply: any, filePath: string) => {
       const rid = String(reply.request?.id ?? "");
-      const secure = isSecureRequest(reply.request?.headers ?? {}, reply.request?.protocol);
+      const secure = isSecureRequest(reply.request?.headers ?? {}, reply.request?.protocol, reply.request?.socket?.remoteAddress);
       if (path.extname(filePath).toLowerCase() === ".html") applyHtmlHeaders(reply.raw, rid, secure);
       else {
         applyAssetHeaders(reply.raw, secure);
@@ -61,7 +60,7 @@ export default fp<PanelStaticOptions>(async function panelStaticPlugin(f: Fastif
 
   f.get(base + "/", async (request, reply) => {
     /* 面板 HTML 必须不缓存：index.html 引的是带 hash 的资源，缓存了就会锁死旧版本 */
-    applyHtmlHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
+    applyHtmlHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol, request.socket.remoteAddress));
     reply.type("text/html; charset=utf-8");
     return reply.sendFile("index.html");
   });

@@ -49,6 +49,16 @@ export function spkiToRawPoint(spki: Uint8Array): Uint8Array {
   return spki.slice(spki.length - 65);
 }
 
+/**
+ * 身份公钥指纹：SHA-256(SPKI DER) 的前 16 字节，大写、每 4 位一组。
+ * 必须由前端自己对 identityPub 现算后去比 pin —— 服务端在握手里回显的
+ * fingerprint 字段只是方便，攻击者能一起改，不能当依据。
+ */
+export function spkiFingerprint(spkiDer: Uint8Array): string {
+  const hex = Array.from(sha256(spkiDer)).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return hex.slice(0, 32).replace(/(.{4})(?!$)/g, "$1 ");
+}
+
 /** 验证服务端身份签名（签名是 ieee-p1363 的 r‖s，64 字节；消息内部再做 SHA-256） */
 export function verifyEcdsaP256(spkiDer: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
   try {

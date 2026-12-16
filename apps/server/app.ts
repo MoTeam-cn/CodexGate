@@ -3,9 +3,10 @@ import { configFilePath, ensureConfigFile, loadConfigFile, isHotKey, coerceValue
 import { openDb } from "#server/store/db.ts";
 import { createLogger } from "#server/logger.ts";
 import { RuntimeLogBuffer } from "#server/store/logs.ts";
-import { listAccounts, createAccount, findSameOauthAccount, updateAccountTokens, isHealthy } from "#server/store/accounts.ts";
+import { listAccounts, getAccount, createAccount, findSameOauthAccount, updateAccountTokens, isHealthy } from "#server/store/accounts.ts";
+import { encryptLegacySecrets } from "#server/store/secrets-migrate.ts";
 import { Scheduler } from "#server/pool/scheduler.ts";
-import { CredentialManager } from "#server/pool/credentials.ts";
+import { getCredentialManager, isRefreshDeadAccount } from "#server/pool/credentials.ts";
 import { refreshAccountUsage } from "#server/pool/usage.ts";
 import { ModelsService } from "#server/models.ts";
 import { OAuthCallbackServer, exchangeCode, parseIdToken } from "#server/oauth.ts";
@@ -40,22 +41,30 @@ export async function createApp(env: Record<string, string | undefined>): Promis
   const runtimeLog = new RuntimeLogBuffer(db);
   const log = createLogger(cfg, (level, msg) => runtimeLog.add(level, msg));
 
+  /* 老库里的明文令牌/透传 Key 自动补加密（幂等；读取端本来就兼容明文，迁移失败也不影响启动） */
+  try {
+    const migrated = encryptLegacySecrets(db);
+    if (migrated.accounts || migrated.keys) log.info("已把历史明文凭据补加密：账号 " + migrated.accounts + " 个、Key " + migrated.keys + " 个");
+  } catch (e: any) {
+    log.warn("历史凭据补加密失败（不影响启动）: " + e.message);
+  }
+
   /* 老版本把 email 当账号名写进库了：这里用 id_token 里的昵称回填一次 */
   try {
-    const rows = db.raw.prepare("SELECT id, name, email, id_token FROM accounts WHERE id_token IS NOT NULL").all() as any[];
-    for (const r of rows) {
-      if (!r.id_token) continue;
-      if (r.name && r.email && r.name !== r.email) continue;
-      const info = parseIdToken(String(r.id_token));
-      if (info.name && info.name !== r.name) {
-        db.raw.prepare("UPDATE accounts SET name = ?, updated_at = ? WHERE id = ?").run(info.name, Math.floor(Date.now() / 1000), r.id);
+    for (const acc of listAccounts(db)) {
+      if (!acc.idToken) continue;
+      if (acc.name && acc.email && acc.name !== acc.email) continue;
+      const info = parseIdToken(acc.idToken);
+      if (info.name && info.name !== acc.name) {
+        db.raw.prepare("UPDATE accounts SET name = ?, updated_at = ? WHERE id = ?").run(info.name, Math.floor(Date.now() / 1000), acc.id);
       }
     }
   } catch { /* 回填失败不影响启动 */ }
 
   const models = new ModelsService(db, cfg, log);
   const scheduler = new Scheduler(db, cfg);
-  const credentials = new CredentialManager(db, cfg, log);
+  /* 和用量轮询共享同一份 CredentialManager：同一账号的刷新去重表是同一张 */
+  const credentials = getCredentialManager(db, cfg, log);
 
   const oauth = new OAuthCallbackServer(cfg, log, async (code, verifier, redirectUri) => {
     const set = await exchangeCode(cfg, code, verifier, redirectUri);
@@ -127,16 +136,21 @@ export async function createApp(env: Record<string, string | undefined>): Promis
    * 这样面板里改「自动刷新/间隔/提前量」立刻生效，不用重启。
    *
    * 规则：只处理 oauth 且有 refresh_token 的账号，且只有"快过期"或"已经过期"才真去刷。
+   *   - refresh_token 已被判定永久失效（status=error 且 disabled_reason 标了失效）的账号跳过，
+   *     不再每轮拿死票去打 OpenAI；重新登录会把状态拉回 active。
+   *   - 失效由 CredentialManager.onRefreshFailure 统一记 error/日志，这里只给临时错误补一行"稍后自动重试"。
    */
   const tokenSweep = async () => {
     if (!cfg.tokenAutoRefresh) return;
     for (const a of listAccounts(db)) {
       if (a.authMode !== "oauth" || !a.refreshToken) continue;
+      if (isRefreshDeadAccount(a)) continue;
       if (!credentials.needsRefresh(a)) continue;
       try {
         await credentials.ensure(a.id);
       } catch (e: any) {
-        log.warn("令牌巡检失败 #" + a.id + ": " + e.message);
+        if (isRefreshDeadAccount(getAccount(db, a.id) ?? a)) continue;
+        log.warn("令牌巡检失败 #" + a.id + "（稍后自动重试）: " + e.message);
       }
     }
   };
@@ -153,6 +167,8 @@ export async function createApp(env: Record<string, string | undefined>): Promis
     const t = setInterval(async () => {
       for (const a of listAccounts(db)) {
         if (a.authMode !== "oauth" || !isHealthy(a)) continue;
+        /* 已判定 refresh_token 失效的账号不轮询用量：refreshAccountUsage 内部也会挡，这里先省一次调用 */
+        if (isRefreshDeadAccount(a)) continue;
         try { await refreshAccountUsage(db, cfg, log, a.id); } catch { /* 内部已记录 */ }
       }
     }, cfg.usagePollSec * 1000);

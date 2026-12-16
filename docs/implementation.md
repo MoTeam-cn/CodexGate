@@ -28,12 +28,13 @@ apps/
       fastify-app.ts       组装 4 个插件 + setErrorHandler + setNotFoundHandler + WS 降级
       raw.ts               reply.hijack() 的唯一收敛点
       plugins/v1.ts        /v1/**，SSE 与自管 body 走 route 级 onRequest
-      plugins/panel-api.ts /panel/api
-      plugins/panel-static.ts @fastify/static / sendFile / SPA 回退 / 无产物回退
+      plugins/secure-api.ts /panel/api（ECDH 信封 + 本机旧式 ?action=）
+      plugins/panel-static.ts @fastify/static / sendFile / 无产物时 503 纯文本
     routes/{responses,chat,images,models}.ts  业务（Node 原生 req/res）
     upstream/{headers,request,h2,sse,normalize,decode}.ts
     pool/ audit/ translate/ store/ net/ guard.ts auth.ts oauth.ts models.ts config.ts constants.ts
-    panel/panel.html       无构建回退页
+    crypto/{handshake,vault}.ts 面板 ECDH 会话 / 落盘 AES-256-GCM（master.key）
+    store/secrets-migrate.ts    老库明文令牌启动时自动补加密
   web/                     Vue 3 + Vite + naive-ui（dist 由 @fastify/static 托管）
   test/                    run-all.ts（122 断言）/ mock-upstream.ts / static-checks.ts
 tools/rustls-transport/    可选边车（rustls 出口）
@@ -44,11 +45,11 @@ tools/rustls-transport/    可选边车（rustls 出口）
 `buildFastify()` 只做组装：
 
 ```ts
-const f = Fastify({ logger: false, bodyLimit, trustProxy: true });
+const f = Fastify({ logger: false, bodyLimit, trustProxy: false });
 f.addHook("onRequest", ...)                     // 唯一全局 hook：WS 升级 → 400
 f.register(v1Plugin, { ctx })                   // /v1/**
-f.register(panelApiPlugin, { ctx })             // /panel/api
-f.register(panelStaticPlugin, { distDir, fallbackHtml })
+f.register(secureApiPlugin, { ctx })            // /panel/api（加密通道）
+f.register(panelStaticPlugin, { distDir })      // 面板静态资源
 f.setErrorHandler(...); f.setNotFoundHandler(...)
 ```
 

@@ -10,6 +10,7 @@ import { imageUrlForBase } from "#server/oauth.ts";
 import { rawHeaderPairs, nowSec, truncate, headerValue } from "#server/utils.ts";
 import { classifyFailure } from "#server/pool/exhaustion.ts";
 import { insertRequestLog } from "#server/store/logs.ts";
+import { detailFor } from "#server/selfuse.ts";
 import type { AppContext } from "#server/context.ts";
 
 /**
@@ -51,6 +52,11 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
 
   const model = String(payload.model ?? cfg.imageModel);
   logModel = model;
+  /* Key 级模型白名单对生图同样生效（此前漏了，白名单 Key 能绕过切到生图模型） */
+  if (key && key.modelAllow.length && !key.modelAllow.includes(model)) {
+    reject({ status: 403, code: "model_not_allowed", message: "该 Key 不允许使用模型 " + model });
+    return;
+  }
   if (cfg.modelDisabled.includes(model)) {
     reject({ status: 404, code: "model_not_found", message: "模型 " + model + " 已被网关隐藏" });
     return;
@@ -61,8 +67,12 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
   if (!imageAllowed.includes(model)) {
     reject({
       status: 404, code: "model_not_found",
-      message: "生图模型 " + model + " 不在允许清单里（当前允许：" + imageAllowed.join(" / ") +
-        "）。改「设置 → 生图模型」或 config.yaml 的 imageModels"
+      message: detailFor(
+        cfg,
+        "生图模型 " + model + " 不在允许清单里（当前允许：" + imageAllowed.join(" / ") +
+          "）。改「设置 → 生图模型」或 config.yaml 的 imageModels",
+        "不支持的生图模型：" + model
+      )
     });
     return;
   }
@@ -75,7 +85,10 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
   for (let attempt = 1; attempt <= 2; attempt++) {
     const pick = scheduler.pick({ sessionKey: "", kind: "none", exclude, keyMode: key?.reasoningConflict ?? null, model, protocol: "images" });
     if (!pick.account) {
-      reject({ status: 503, code: "no_available_account", type: "server_error", message: "号池没有可用账号" });
+      reject({
+        status: 503, code: "no_available_account", type: "server_error",
+        message: detailFor(cfg, "号池没有可用账号", "当前没有可用的上游账号，请稍后重试")
+      });
       return;
     }
     // 生图不吃 reasoning，直接允许换号重试
@@ -150,7 +163,10 @@ export async function handleImages(ctx: AppContext, req: IncomingMessage, res: S
     return;
   }
 
-  sendError(res, { status: 502, code: "image_generation_failed", type: "server_error", requestId: reqId, message: "生图请求失败（号池内没有可用账号或全部失败）" });
+  sendError(res, {
+    status: 502, code: "image_generation_failed", type: "server_error", requestId: reqId,
+    message: detailFor(cfg, "生图请求失败（号池内没有可用账号或全部失败）", "生图请求失败，请稍后重试")
+  });
 }
 
 /** OpenAI 标准客户端发 multipart（edits），codex 原生发 JSON（images:[{image_url|file_id}]） */

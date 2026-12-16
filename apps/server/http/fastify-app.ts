@@ -12,7 +12,6 @@ import type { AppContext } from "#server/context.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(HERE, "../../web/dist");
-const FALLBACK_HTML = path.resolve(HERE, "../panel/panel.html");
 
 /**
  * 组装 Fastify 实例。
@@ -30,7 +29,8 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
     /* 短 id：cgw_1a2b3c4d5e6f7a8b（进响应头，也进日志，便于报障对号） */
     genReqId: () => "cgw_" + crypto.randomBytes(8).toString("hex"),
     bodyLimit: ctx.cfg.maxBodyBytes,
-    trustProxy: true,
+    /* 不信任任意来源的 X-Forwarded-*：反代场景由部署方显式配置（当前默认关闭，审计 L5） */
+    trustProxy: false,
     ajv: { customOptions: { removeAdditional: false } }
   });
 
@@ -50,7 +50,7 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
 
   f.register(v1Plugin, { ctx });
   f.register(secureApiPlugin, { ctx });
-  f.register(panelStaticPlugin, { panelPath: ctx.cfg.panelPath, distDir: DIST, fallbackHtml: FALLBACK_HTML });
+  f.register(panelStaticPlugin, { panelPath: ctx.cfg.panelPath, distDir: DIST });
 
   f.setErrorHandler((error, request, reply) => {
     ctx.log.error("路由异常 " + request.url + ": " + (error?.stack ?? error?.message ?? String(error)));
@@ -71,7 +71,7 @@ export function buildFastify(ctx: AppContext): FastifyInstance {
      *   - 浏览器拿到的是空 body，让它直接显示自己的 404
      *   - 只有明确要 JSON 的（/v1 下的客户端、Accept: application/json）才给结构化错误
      */
-    applyApiHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol));
+    applyApiHeaders(reply.raw, String(request.id), isSecureRequest(request.headers, request.protocol, request.socket.remoteAddress));
 
     const urlPath = request.url.split("?")[0] ?? "";
     const accept = String(request.headers.accept ?? "");

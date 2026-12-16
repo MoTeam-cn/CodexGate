@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnvFile } from "#server/config.ts";
+import { redact } from "#server/utils.ts";
 import { createApp } from "#server/app.ts";
 
 function loadEnv(): void {
@@ -20,7 +21,7 @@ export async function main(): Promise<void> {
   const cfg = app.ctx.cfg;
   const where = await app.listen(cfg.port, cfg.host);
   app.ctx.log.info("CodexGate 已启动 http://" + where + "  面板 /panel");
-  app.ctx.log.info("上游 " + cfg.upstreamBase + "  出口 " + (cfg.upstreamProxy || "direct") + "  指纹 " + cfg.headerMode + "/" + cfg.bodyNormalize);
+  app.ctx.log.info("上游 " + redact(cfg.upstreamBase) + "  出口 " + redact(cfg.upstreamProxy || "direct") + "  指纹 " + cfg.headerMode + "/" + cfg.bodyNormalize);
   /* 出口自检 / 模型目录都放后台：启动必须秒回 */
   void app.runEgressCheck();
   void app.ctx.models.refresh(false).then((r) => app.ctx.log.info("模型目录：" + r.message));

@@ -18,7 +18,12 @@ function bearerOf(req: IncomingMessage): string {
   return (xkv ?? "").trim();
 }
 
-export function authenticate(db: Db, cfg: Config, req: IncomingMessage): AuthOutcome {
+/**
+ * /v1 鉴权：只认 sk-cgw-* 网关 Key。
+ * 面板管理令牌（ADMIN_TOKEN / admin.json）不再能当 API Key 用 —— 之前它能调 /v1
+ * 并让 /v1/usage 返回全局用量，泄漏即等于拿到管理权限（M3）。
+ */
+export function authenticate(db: Db, _cfg: Config, req: IncomingMessage): AuthOutcome {
   const token = bearerOf(req);
   if (!token) return { state: null, reason: "missing_credentials" };
 
@@ -28,9 +33,6 @@ export function authenticate(db: Db, cfg: Config, req: IncomingMessage): AuthOut
     if (!key.enabled) return { state: null, reason: "api_key_disabled" };
     touchKey(db, key.id);
     return { state: { kind: "key", apiKey: key, raw: token }, reason: "ok" };
-  }
-  if (checkAdminToken(db, cfg, token)) {
-    return { state: { kind: "admin", apiKey: null, raw: token }, reason: "ok" };
   }
   return { state: null, reason: "invalid_api_key" };
 }

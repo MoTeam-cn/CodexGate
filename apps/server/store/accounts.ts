@@ -1,6 +1,21 @@
+import path from "node:path";
 import { all, get, run, type Db } from "#server/store/db.ts";
 import { nowSec } from "#server/utils.ts";
+import { sealNullable, openNullable } from "#server/crypto/vault.ts";
 import type { Account, AccountStatus, AuthMode } from "#server/types.ts";
+
+/**
+ * 敏感字段落盘加密（AES-256-GCM，主密钥 data/master.key）。
+ * AAD 绑定到"哪一行哪一列"（accounts:{id}:{column}）：密文在账号之间或字段之间
+ * 搬家都解不开。兼容历史明文：没有 enc1: 前缀的值原样返回，老库在下次写入时自动变密文。
+ */
+export function accountDataDir(db: Db): string {
+  return path.dirname(db.path);
+}
+
+export function accountAad(id: number, column: string): string {
+  return "accounts:" + id + ":" + column;
+}
 
 interface Row {
   id: number; name: string; email: string | null; plan_type: string | null; account_id: string | null; user_id: string | null;
@@ -16,11 +31,13 @@ interface Row {
   last_error: string | null; last_error_at: number | null; inflight: number;
 }
 
-export function rowToAccount(r: Row): Account {
+export function rowToAccount(r: Row, dataDir?: string): Account {
+  const openA = (v: string | null, col: string) => (dataDir ? openNullable(dataDir, v, accountAad(r.id, col)) : v);
   return {
     id: r.id, name: r.name, email: r.email, planType: r.plan_type, accountId: r.account_id, userId: r.user_id,
     authMode: r.auth_mode as AuthMode,
-    accessToken: r.access_token, refreshToken: r.refresh_token, idToken: r.id_token, apiKey: r.api_key,
+    accessToken: openA(r.access_token, "access_token"), refreshToken: openA(r.refresh_token, "refresh_token"),
+    idToken: openA(r.id_token, "id_token"), apiKey: openA(r.api_key, "api_key"),
     status: r.status as AccountStatus, weight: r.weight, disabledReason: r.disabled_reason,
     cooldownUntil: r.cooldown_until, exhaustedUntil: r.exhausted_until,
     primaryUsed: r.primary_used, primaryWindowMin: r.primary_window_min, primaryResetAt: r.primary_reset_at,
@@ -35,22 +52,23 @@ export function rowToAccount(r: Row): Account {
 }
 
 export function listAccounts(db: Db): Account[] {
-  return all<Row>(db, "SELECT * FROM accounts ORDER BY id ASC").map(rowToAccount);
+  const dir = accountDataDir(db);
+  return all<Row>(db, "SELECT * FROM accounts ORDER BY id ASC").map((r) => rowToAccount(r, dir));
 }
 
 export function getAccount(db: Db, id: number): Account | null {
   const r = get<Row>(db, "SELECT * FROM accounts WHERE id = ?", id);
-  return r ? rowToAccount(r) : null;
+  return r ? rowToAccount(r, accountDataDir(db)) : null;
 }
 
 export function findAccountByAccountId(db: Db, accountId: string): Account | null {
   const r = get<Row>(db, "SELECT * FROM accounts WHERE account_id = ? ORDER BY id ASC LIMIT 1", accountId);
-  return r ? rowToAccount(r) : null;
+  return r ? rowToAccount(r, accountDataDir(db)) : null;
 }
 
 export function findAccountByUserId(db: Db, userId: string): Account | null {
   const r = get<Row>(db, "SELECT * FROM accounts WHERE user_id = ? ORDER BY id ASC LIMIT 1", userId);
-  return r ? rowToAccount(r) : null;
+  return r ? rowToAccount(r, accountDataDir(db)) : null;
 }
 
 /**
@@ -70,7 +88,7 @@ export function findSameOauthAccount(
   }
   if (info.email) {
     const r = get<Row>(db, "SELECT * FROM accounts WHERE email = ? ORDER BY id ASC LIMIT 1", info.email);
-    if (r) return rowToAccount(r);
+    if (r) return rowToAccount(r, accountDataDir(db));
   }
   if (info.accountId) return findAccountByAccountId(db, info.accountId);
   return null;
@@ -93,25 +111,68 @@ export interface NewAccount {
 
 export function createAccount(db: Db, a: NewAccount): Account {
   const ts = nowSec();
-  run(db,
-    `INSERT INTO accounts (name, email, plan_type, account_id, user_id, auth_mode, access_token, refresh_token, id_token, api_key, status, weight, fingerprint_seed, protocols, created_at, updated_at, last_refresh)
-     VALUES (?,?,?,?,?,?,?,?,?,?, 'active', 1, ?, ?, ?, ?, ?)`,
-    a.name, a.email ?? null, a.planType ?? null, a.accountId ?? null, a.userId ?? null, a.authMode,
-    a.accessToken ?? null, a.refreshToken ?? null, a.idToken ?? null, a.apiKey ?? null,
-    a.fingerprintSeed ?? null, (a.protocols ?? []).join(","), ts, ts, ts);
-  const row = get<Row>(db, "SELECT * FROM accounts ORDER BY id DESC LIMIT 1")!;
-  return rowToAccount(row);
+  const dir = accountDataDir(db);
+  /* AAD 要带行 id，所以先插入、拿到 id 后再把密文补进去（同一事务里，外部看不到半成品） */
+  db.raw.exec("BEGIN");
+  try {
+    run(db,
+      `INSERT INTO accounts (name, email, plan_type, account_id, user_id, auth_mode, status, weight, fingerprint_seed, protocols, created_at, updated_at, last_refresh)
+       VALUES (?,?,?,?,?,?, 'active', 1, ?, ?, ?, ?, ?)`,
+      a.name, a.email ?? null, a.planType ?? null, a.accountId ?? null, a.userId ?? null, a.authMode,
+      a.fingerprintSeed ?? null, (a.protocols ?? []).join(","), ts, ts, ts);
+    const idRow = get<{ id: number }>(db, "SELECT last_insert_rowid() AS id")!;
+    const id = Number(idRow.id);
+    const seal = (v: string | null | undefined, col: string) => sealNullable(dir, v, accountAad(id, col));
+    run(db, "UPDATE accounts SET access_token = ?, refresh_token = ?, id_token = ?, api_key = ? WHERE id = ?",
+      seal(a.accessToken, "access_token"), seal(a.refreshToken, "refresh_token"), seal(a.idToken, "id_token"), seal(a.apiKey, "api_key"), id);
+    db.raw.exec("COMMIT");
+    const row = get<Row>(db, "SELECT * FROM accounts WHERE id = ?", id)!;
+    return rowToAccount(row, dir);
+  } catch (e) {
+    try { db.raw.exec("ROLLBACK"); } catch { /* ignore */ }
+    throw e;
+  }
 }
 
+/**
+ * 写入新令牌。刷新成功同时清掉错误状态：
+ *   - last_error / last_error_at 归零
+ *   - 之前被标成 error（refresh_token 已失效）的账号恢复 active、清掉 disabled_reason
+ * 这样"刷新成功后重置错误状态"不依赖调用方逐个记得做。
+ */
 export function updateAccountTokens(db: Db, id: number, t: { accessToken?: string; refreshToken?: string; idToken?: string }): void {
   const ts = nowSec();
-  const sets: string[] = ["updated_at = ?", "last_refresh = ?"];
+  const dir = accountDataDir(db);
+  const seal = (v: string, col: string) => sealNullable(dir, v, accountAad(id, col));
+  const sets: string[] = ["updated_at = ?", "last_refresh = ?", "last_error = NULL", "last_error_at = NULL"];
   const args: any[] = [ts, ts];
-  if (t.accessToken !== undefined) { sets.push("access_token = ?"); args.push(t.accessToken); }
-  if (t.refreshToken !== undefined) { sets.push("refresh_token = ?"); args.push(t.refreshToken); }
-  if (t.idToken !== undefined) { sets.push("id_token = ?"); args.push(t.idToken); }
+  if (t.accessToken !== undefined) { sets.push("access_token = ?", "usage_error = NULL"); args.push(seal(t.accessToken, "access_token")); }
+  if (t.refreshToken !== undefined) { sets.push("refresh_token = ?"); args.push(seal(t.refreshToken, "refresh_token")); }
+  if (t.idToken !== undefined) { sets.push("id_token = ?"); args.push(seal(t.idToken, "id_token")); }
+  /* 只把 error 状态拉回 active（exhausted / disabled 是别的语义，不动） */
+  sets.push("status = CASE WHEN status = 'error' THEN 'active' ELSE status END");
+  sets.push("disabled_reason = CASE WHEN status = 'error' THEN NULL ELSE disabled_reason END");
   args.push(id);
   run(db, `UPDATE accounts SET ${sets.join(", ")} WHERE id = ?`, ...args);
+}
+
+/**
+ * 刷新租约（跨实例防并发刷新）：accounts.inflight 存"租约到期时间（秒）"，0 = 空闲。
+ * 用一条带条件的 UPDATE 抢占：只有 inflight=0 或已过期的行才能被改成自己的到期时间。
+ * 返回 true = 抢到了；false = 另一个进程/实例正在刷新这个账号。
+ */
+export function claimRefreshLease(db: Db, id: number, leaseSec = 60): boolean {
+  const now = nowSec();
+  const r = db.raw.prepare(
+    "UPDATE accounts SET inflight = ? WHERE id = ? AND (inflight IS NULL OR inflight = 0 OR inflight <= ?)"
+  ).run(now + leaseSec, id, now) as any;
+  return Number(r?.changes ?? 0) > 0;
+}
+
+export function releaseRefreshLease(db: Db, id: number): void {
+  try {
+    db.raw.prepare("UPDATE accounts SET inflight = 0 WHERE id = ?").run(id);
+  } catch { /* 释放失败不影响结果：租约到期自动失效 */ }
 }
 
 export function setAccountStatus(db: Db, id: number, status: AccountStatus, reason?: string | null): void {

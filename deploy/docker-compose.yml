@@ -5,7 +5,8 @@ services:
     image: ghcr.io/moteam-cn/codexgate:latest
     container_name: codexgate
     ports:
-      - "8787:8787"
+      # 默认只绑宿主机回环：公网访问请走 HTTPS 反代；要局域网直连改成 "0.0.0.0:8787:8787"
+      - "127.0.0.1:8787:8787"
     environment:
       # 面板口令不在这里设：首次打开网页时自己设（存 scrypt 哈希）
       # ADMIN_TOKEN 仅给自动化/CI 用，正常部署留空

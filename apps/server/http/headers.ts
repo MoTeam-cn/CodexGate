@@ -29,13 +29,21 @@ export const SECURE_CONTEXT_HEADERS: Record<string, string> = {
   "cross-origin-resource-policy": "same-origin"
 };
 
-/** 请求是不是安全上下文（直连 https 或反代标了 X-Forwarded-Proto） */
-export function isSecureRequest(headers: Record<string, unknown>, protocol?: string): boolean {
+/**
+ * 请求是不是安全上下文（直连 https 或反代标了 X-Forwarded-Proto）。
+ * X-Forwarded-Proto 只在本机回环来的请求上采信：直连客户端可以随便伪造这个头，
+ * 不能让它决定安全头和 HSTS 判断（审计 L5）。
+ */
+export function isSecureRequest(headers: Record<string, unknown>, protocol?: string, remoteAddress?: string): boolean {
   if (protocol === "https") return true;
-  /* 反代后面：X-Forwarded-Proto 说了算 */
-  const proto = headers["x-forwarded-proto"];
-  const first = Array.isArray(proto) ? String(proto[0]) : String(proto ?? "");
-  if (first.split(",")[0].trim() === "https") return true;
+  const remote = String(remoteAddress ?? "");
+  const fromLoopback = remote === "" || /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(remote);
+  if (fromLoopback) {
+    /* 反代后面：X-Forwarded-Proto 说了算 */
+    const proto = headers["x-forwarded-proto"];
+    const first = Array.isArray(proto) ? String(proto[0]) : String(proto ?? "");
+    if (first.split(",")[0].trim() === "https") return true;
+  }
   /* localhost / 127.0.0.1 浏览器也当安全上下文 */
   const host = String(headers["host"] ?? "");
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);

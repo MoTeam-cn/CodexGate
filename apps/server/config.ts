@@ -54,7 +54,8 @@ export function normalizePanelPath(raw: string): string {
 export function loadConfig(env: Env): Config {
   const cfg: Config = {
     port: num(env.PORT, 8787),
-    host: env.HOST ?? "0.0.0.0",
+    /* 默认只监听本机：面板/网关直连公网必须显式 HOST=0.0.0.0（并自行处理 TLS 反代） */
+    host: env.HOST ?? "127.0.0.1",
     publicUrl: stripSlash(env.PUBLIC_URL ?? ""),
     dataDir: path.resolve(env.DATA_DIR ?? "./data"),
     panelPath: normalizePanelPath(env.PANEL_PATH ?? "/panel"),

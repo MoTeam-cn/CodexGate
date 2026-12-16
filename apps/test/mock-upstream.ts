@@ -8,6 +8,10 @@ export interface MockOptions {
   models?: any[];
   /** 强制某个状态码（测试冷却/封印） */
   failStatus?: number;
+  /** 强制失败时用的响应体（默认是 usage_limit_reached；测 401 / token_expired 时传这个） */
+  failBody?: any;
+  /** /responses 发完第一个事件后既不结束也不关连接（模拟上游 keep-alive 挂住，测聚合读取超时） */
+  stallResponses?: boolean;
   /** 模拟 GitHub Releases API：ok=有 v9.9.9 / missing=404 / limit=403 */
   github?: "ok" | "missing" | "limit";
   /**
@@ -49,7 +53,7 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
 
       if (options.failStatus && url.pathname.endsWith("/responses")) {
         res.writeHead(options.failStatus, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: { type: "usage_limit_reached", code: "usage_limit_reached", message: "usage limit reached", plan_type: "plus", resets_at: Math.floor(Date.now() / 1000) + 3600, limit_window_minutes: 300 } }));
+        res.end(JSON.stringify(options.failBody ?? { error: { type: "usage_limit_reached", code: "usage_limit_reached", message: "usage limit reached", plan_type: "plus", resets_at: Math.floor(Date.now() / 1000) + 3600, limit_window_minutes: 300 } }));
         return;
       }
 
@@ -150,6 +154,12 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
       if (url.pathname.endsWith("/responses")) {
         let body: any = {};
         try { body = JSON.parse(raw); } catch { /* ignore */ }
+        if (options.stallResponses) {
+          res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+          res.write("event: response.created\ndata: " + JSON.stringify({ type: "response.created", response: { id: "resp_stall", model: String(body.model ?? "gpt-5.1-codex") } }) + "\n\n");
+          /* 故意不 end：连接一直挂着，只有网关的空闲超时能救 */
+          return;
+        }
         const servedModel = options.downgradeTo ?? String(body.model ?? "gpt-5.1-codex");
         /* 真上游行为：非流式一律 400；外加拒绝 sampling 参数，用来验证网关会剥掉它们 */
         if (body.stream !== true) {
@@ -230,7 +240,11 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
       resolve({
         url: "http://127.0.0.1:" + port,
         hits,
-        close: () => new Promise<void>((r) => server.close(() => r()))
+        close: () => new Promise<void>((r) => {
+          /* 挂住的连接也必须能收掉，否则测试进程会等 keep-alive 超时 */
+          try { (server as any).closeAllConnections?.(); } catch { /* ignore */ }
+          server.close(() => r());
+        })
       });
     });
   });

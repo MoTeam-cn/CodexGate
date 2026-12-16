@@ -71,6 +71,24 @@ export function rawHeaderPairs(raw: string[]): Array<{ name: string; value: stri
   return out;
 }
 
+/**
+ * 日志脱敏：URL 里的 user:pass@ 替换成 ***；sk- / cgk_ / Bearer 之类的凭证只留前缀。
+ * 只用于日志/展示，绝不用于真实请求配置。
+ */
+export function redact(text: string): string {
+  if (!text) return text;
+  let out = String(text);
+  try {
+    /* 带 userinfo 的 URL 或裸 host:port 代理串：user:pass@host */
+    out = out.replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/@:]+):([^\s/@]+)@/g, "$1***:***@");
+    out = out.replace(/(^|[\s"'(=,])([^\s/@:]+):([^\s/@]+)@(?=[\w.-]+(:\d+)?[\s"'),]|$)/g, "$1***:***@");
+    out = out.replace(/\b(sk-(?:cgw-)?[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+/g, "$1…***");
+    out = out.replace(/\b(cgk_[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+/g, "$1…***");
+    out = out.replace(/(Bearer\s+[A-Za-z0-9._-]{6})[A-Za-z0-9._-]+/gi, "$1…***");
+  } catch { /* 脱敏失败就原样返回，至少不影响主流程 */ }
+  return out;
+}
+
 /** 粗粒度 token 估算：CJK 一字符一 token，其余按 4 字符一 token */
 export function estimateTokens(text: string): number {
   let cjk = 0;

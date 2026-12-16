@@ -211,7 +211,11 @@ export function writeHotValueToFile(file: string, key: string, value: unknown): 
   if (!fs.existsSync(file)) return false;
   try {
     const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
-    const literal = typeof value === "string" ? '"' + value.replace(/"/g, '\\"') + '"' : Array.isArray(value) ? "[" + value.map((v) => '"' + v + '"').join(", ") + "]" : String(value);
+    /* JSON 是 YAML 的子集：用它序列化字符串/数组，换行、引号、反斜杠都能正确转义，避免写坏配置文件 */
+    const literal = value === null || value === undefined ? "null"
+      : typeof value === "string" || typeof value === "number" || typeof value === "boolean" || Array.isArray(value)
+        ? JSON.stringify(value)
+        : String(value);
     const re = new RegExp("^(\\s*)" + key + "\\s*:.*$");
     let inHot = false;
     let replaced = false;

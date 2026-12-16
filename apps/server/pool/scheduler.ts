@@ -93,12 +93,20 @@ export class Scheduler {
     return pool.find((a) => a.id === id) ?? pool[0]!;
   }
 
-  /** 失败汇报：冷却 / 封印 / 直接标记 */
+  /**
+   * 失败汇报：冷却 / 封印 / 直接标记。
+   *
+   * 单位约定（血泪教训，别再混）：
+   *   - seal    的 seconds 是**绝对时间戳**（封印到什么时候，来自 sealUntil()）
+   *   - cooldown 的 seconds 是**相对秒数**（冷却多久，来自 cooldownSeconds()）；
+   *     这里统一加 nowSec()。以前调用方传的是 nowSec()+secs，这里又加一次 nowSec()，
+   *     冷却截止时间直接变成"公元 2083 年"，账号等于被永久拉黑。
+   */
   report(accountId: number, kind: string, seconds: number, reason: string): void {
     const { cooldownAccount, sealAccount, setAccountStatus, recordError } = requireAccounts();
     if (kind === "seal") sealAccount(this.db, accountId, seconds, reason);
     else if (kind === "disable") setAccountStatus(this.db, accountId, "disabled", reason);
-    else { cooldownAccount(this.db, accountId, nowSec() + seconds, reason); recordError(this.db, accountId, reason); }
+    else { cooldownAccount(this.db, accountId, nowSec() + Math.max(0, seconds), reason); recordError(this.db, accountId, reason); }
   }
 }
 
