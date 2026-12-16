@@ -130,18 +130,40 @@ export class ModelsService {
     return nowSec() - this.fetchedAt() > TTL_SEC;
   }
 
-  /** 上下文窗口（用于 CONTEXT_GUARD 的提前拦截），优先按账号查 */
-  limitFor(model: string, accountId?: number): number {
+  private findModel(model: string, accountId?: number): ModelEntry | null {
     const pool = accountId ? this.entriesFor(accountId) : this.unionEntries();
     const list = pool.length ? pool : this.unionEntries();
-    if (!list.length) return 0;
+    if (!list.length) return null;
     const norm = normalizeModelName(model);
-    const hit = list.find((m) => m.slug === model)
+    return list.find((m) => m.slug === model)
       ?? list.find((m) => normalizeModelName(m.slug) === norm)
-      ?? list.find((m) => norm && normalizeModelName(m.slug).includes(norm));
+      ?? list.find((m) => norm && normalizeModelName(m.slug).includes(norm))
+      ?? null;
+  }
+
+  /** 可用上下文窗口（有效百分比折算后，用于 CONTEXT_GUARD），优先按账号查 */
+  limitFor(model: string, accountId?: number): number {
+    const hit = this.findModel(model, accountId);
     if (!hit || !hit.contextWindow) return 0;
     const usable = Math.floor(hit.contextWindow * (hit.effectivePercent / 100));
     return usable > 0 ? usable : hit.contextWindow;
+  }
+
+  /**
+   * 上下文守卫用三件套：原始窗口 / 可用窗口 / 客户端自动压缩阈值。
+   * codex 的自动压缩阈值默认是窗口的 90%（auto_compact_token_limit，缺省 cw*0.9）；
+   * 守卫的拦截预算必须不低于它，否则会抢在 codex 自己压缩之前返回 400，
+   * codex 收到 context_length_exceeded 会把线程标成"上下文已满"（set_total_tokens_full）并钉死。
+   */
+  guardContextFor(model: string, accountId?: number): { window: number; usable: number; autoCompact: number } {
+    const hit = this.findModel(model, accountId);
+    if (!hit || !hit.contextWindow) return { window: 0, usable: 0, autoCompact: 0 };
+    const window = hit.contextWindow;
+    const usable = Math.floor(window * (hit.effectivePercent / 100)) || window;
+    const autoCompact = hit.autoCompactTokenLimit > 0
+      ? Math.min(hit.autoCompactTokenLimit, window)
+      : Math.floor(window * 0.9);
+    return { window, usable, autoCompact };
   }
 
   /** 对外 /v1/models：codex 形状（models[]）与 OpenAI 形状（data[]）同时给 */

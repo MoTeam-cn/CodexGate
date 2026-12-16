@@ -424,9 +424,13 @@ support_verbosity / visibility / supported_in_api / priority / use_responses_lit
 
 - 内存快照 + 磁盘兜底 + ETag 条件请求（上游支持 `ETag`），TTL 6h。
 - `/v1/models` 输出：原生字段 + 网关扩展 `{ context_window, effective_input_tokens, gateway: { account_hint } }`。
-- `CONTEXT_GUARD`：算输入 token 的超前拦截。字符估算（CJK 1:1、ASCII 4:1）后与
-  `context_window * effective_context_window_percent / 100` 比；超限返回
-  `400 context_length_exceeded`（**必须用上游同一 error.code**，否则客户端不会触发自动压缩）。
+- `CONTEXT_GUARD`：输入 token 的超前拦截。估算口径对齐 codex 的 `estimate_item_token_count`
+  （文本按 UTF-8 字节 / 4；图片不数 base64：普通图 ≈1,844 tokens，`detail:"original"` 按 32px patch 计、
+  上限 10,000；reasoning/compaction 密文按 codex 公式折算）。预算 = `min(可用窗口,
+  max(context_window × (1 − CONTEXT_HEADROOM), 自动压缩阈值))`——不得抢在 codex 自己自动压缩
+  （默认 90% 窗口）之前拦截，否则 codex 收到 400 会把线程标成"上下文已满"并钉死。超限返回
+  `400 context_length_exceeded`（**必须用上游同一 error.code**；上游真超限也是这个码）。
+  详见 [context-guard.md](context-guard.md)。
 - `MODEL_DISABLED` + 面板勾选取并集，隐藏 = 不在 `/v1/models` 且推理端点拒收 `model_not_found`。
 
 ## 11. 转译层
@@ -484,7 +488,7 @@ chat 入口会派生确定性 `prompt_cache_key`（model + effort + tools + syst
 | `PROBE_INTERVAL_SEC` § | 300 | 探活周期 |
 | `CODEX_FINGERPRINT_MODE` § | `off` | `off/device/session/full`，见 §6.5 |
 | `CONTEXT_GUARD` § | `block` | `block/log/off` |
-| `CONTEXT_HEADROOM` | 0.1 | 额外余量 |
+| `CONTEXT_HEADROOM` | 0.1 | 额外余量（预算不低于自动压缩阈值，不高于可用窗口） |
 | `TOKEN_AUTO_REFRESH` | `on` | 令牌巡检 |
 | `TOKEN_REFRESH_LEAD_SEC` | 300 | 对齐上游 5 分钟窗口 |
 | `USAGE_POLL_SEC` § | 900 | |

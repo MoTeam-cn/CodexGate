@@ -965,6 +965,11 @@ async function unitTests(): Promise<void> {
     }
     eq(svc.limitFor("gpt-6-astra", 2), 475000, "按账号算上下文窗口（500k × 95%）");
     eq(svc.limitFor("gpt-6-astra", 1), 0, "账号 1 没有这个模型 → 0");
+    eq(svc.guardContextFor("gpt-5.1-codex").window, 272000, "守卫拿到原始上下文窗口");
+    eq(svc.guardContextFor("gpt-5.1-codex").usable, 258400, "可用窗口 = 窗口 × 95%");
+    eq(svc.guardContextFor("gpt-5.1-codex").autoCompact, 244800, "自动压缩阈值缺省 = 窗口 × 90%");
+    eq(svc.guardContextFor("gpt-6-astra", 2).autoCompact, 450000, "自动压缩阈值按账号窗口算");
+    eq(svc.guardContextFor("gpt-6-astra", 1).window, 0, "账号没这个模型 → 守卫不启用");
     ok(!Object.prototype.hasOwnProperty.call(loadConfig({}), "defaultModel"), "配置里已经没有默认模型这一项");
     db2.raw.close();
   console.log("\n[unit] 日志统计（时长 / 首字 / 速度 / token 口径）");
@@ -1239,6 +1244,46 @@ async function unitTests(): Promise<void> {
   eq(stripReasoningItems(body).removed, 1, "剔除 1 个 reasoning 项");
   eq(body.input.length, 2, "工具项保留");
   ok(estimateInputTokens({ input: [{ type: "message", content: [{ type: "input_text", text: "hello world" }] }] }) > 0, "token 估算 > 0");
+
+  /* 上下文守卫的 token 估算：对齐 codex，不把 base64 图片/密文当文本 */
+  {
+    const png = (w: number, h: number, extra = 0): string => {
+      const buf = Buffer.alloc(33 + extra);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+      buf.writeUInt32BE(13, 8);
+      buf.write("IHDR", 12, "ascii");
+      buf.writeUInt32BE(w, 16);
+      buf.writeUInt32BE(h, 20);
+      for (let i = 33; i < buf.length; i++) buf[i] = i & 0xff;
+      return "data:image/png;base64," + buf.toString("base64");
+    };
+    const big = png(1920, 1080, 300_000);
+    ok(big.length > 400_000, "构造的截图 base64 超过 40 万字符");
+    const imgBody = {
+      input: [
+        { type: "message", role: "user", content: [{ type: "input_text", text: "看下截图" }] },
+        {
+          type: "custom_tool_call_output", call_id: "call_1", output: [
+            { type: "input_text", text: "captured 3 screenshots" },
+            { type: "input_image", image_url: png(1920, 1080, 300_000), detail: "original" },
+            { type: "input_image", image_url: png(2560, 720, 300_000), detail: "original" },
+            { type: "input_image", image_url: png(1920, 720, 300_000), detail: "original" }
+          ]
+        }
+      ]
+    };
+    /* 文本 3 + 6 + call_id 2；图片 patch：60×34=2040、80×23=1840、60×23=1380 */
+    eq(estimateInputTokens(imgBody), 3 + 6 + 2 + 2040 + 1840 + 1380, "截图按 32px patch 估算（不数 base64）");
+    ok(estimateInputTokens(imgBody) < 7000, "三张 1080p 截图估算 < 7k tokens（旧实现约 30 万）");
+    eq(estimateInputTokens({ input: [{ type: "message", role: "user", content: [{ type: "input_image", image_url: big }] }] }), 1844, "非 original 图片按 1,844 tokens 计");
+    eq(estimateInputTokens({ input: [{ type: "message", role: "user", content: [{ type: "input_image", image_url: big, detail: "original" }] }] }), 2040, "original 图片按宽高 patch 数计");
+    eq(estimateInputTokens({ input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "你好世界" }] }] }), 3, "文本按 UTF-8 字节 / 4（4 个汉字 12 字节 → 3）");
+    eq(estimateInputTokens({ input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "x".repeat(950_000) }] }] }), 237500, "长文本仍按字节 / 4（950k 字符 → 237,500）");
+    eq(estimateInputTokens({ input: [{ type: "reasoning", encrypted_content: "A".repeat(10000) }] }), 1713, "reasoning 密文按 len×3/4−650 再 /4");
+    eq(estimateInputTokens({ input: [{ type: "compaction", encrypted_content: "A".repeat(1200) }] }), 100, "compaction 密文按 len/3 再 /4");
+    ok(estimateInputTokens({ input: [{ type: "input_audio", audio_url: "data:audio/mpeg;base64," + "A".repeat(400000) }] }) <= 12000, "音频不按 base64 计（按最长 20 分钟预留）");
+    eq(estimateInputTokens({ input: [{ type: "message", role: "user", content: [{ type: "input_image", image_url: "https://example.com/a.png", detail: "original" }] }] }), 1844, "非 base64 图片退回 1,844");
+  }
 
   console.log("[unit] 指纹对齐（rustls / codex 0.172.0）");
   const def = loadConfig({});
@@ -1822,6 +1867,62 @@ async function smokeTests(): Promise<void> {
   const logRows = (await r.json()).logs ?? [];
   ok(logRows.some((x: any) => x.errorCode === "stream_required"), "stream_required 被拒的请求进了请求日志");
   ok(logRows.some((x: any) => x.outcome === "client_error"), "拒绝类请求标成 client_error（不是 ok）");
+
+  /* 上下文守卫：图片按 image token 计，不把 base64 当文本（回归：3 张截图被误判 27 万 tokens 拒掉） */
+  const pngData = (w: number, h: number, extra = 0): string => {
+    const buf = Buffer.alloc(33 + extra);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+    buf.writeUInt32BE(13, 8);
+    buf.write("IHDR", 12, "ascii");
+    buf.writeUInt32BE(w, 16);
+    buf.writeUInt32BE(h, 20);
+    for (let i = 33; i < buf.length; i++) buf[i] = i & 0xff;
+    return "data:image/png;base64," + buf.toString("base64");
+  };
+  const shotInput = [
+    { type: "message", role: "user", content: [{ type: "input_text", text: "看下截图" }] },
+    {
+      type: "custom_tool_call_output", call_id: "call_shot", output: [
+        { type: "input_text", text: "captured 3 screenshots" },
+        { type: "input_image", image_url: pngData(1920, 1080, 300_000), detail: "original" },
+        { type: "input_image", image_url: pngData(2560, 720, 300_000), detail: "original" },
+        { type: "input_image", image_url: pngData(1920, 720, 300_000), detail: "original" }
+      ]
+    }
+  ];
+  const hitsBeforeImg = mock.hits.length;
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, store: false, input: shotInput })
+  });
+  const imgSse = await r.text();
+  eq(r.status, 200, "带大 base64 截图的请求不再被守卫误判为超窗");
+  ok(imgSse.includes("response.completed"), "图片请求正常收到 response.completed");
+  ok(mock.hits.length > hitsBeforeImg, "图片请求真的发到了上游");
+
+  /* 守卫预算对齐 codex 自动压缩阈值：237,500 tokens 在旧预算（232,560）下会被误杀，现在放行 */
+  const hitsBeforeText = mock.hits.length;
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, store: false, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "x".repeat(950_000) }] }] })
+  });
+  await r.text();
+  eq(r.status, 200, "237,500 tokens 的请求放行（不抢在 codex 自动压缩前拦截）");
+  ok(mock.hits.length > hitsBeforeText, "放行的请求发到了上游");
+
+  const hitsBeforeBlock = mock.hits.length;
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, store: false, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "x".repeat(1_000_000) }] }] })
+  });
+  const guardBlocked = await r.json();
+  eq(r.status, 400, "超出预算的纯文本请求被守卫拦截");
+  eq(guardBlocked.error?.code, "context_length_exceeded", "拦截仍用 context_length_exceeded（codex 认这个码）");
+  ok(/context_window=272000/.test(String(guardBlocked.error?.message)), "错误信息带真实上下文窗口 272000");
+  eq(mock.hits.length, hitsBeforeBlock, "被守卫拦截的请求不会发到上游");
+  await new Promise((res2) => setTimeout(res2, 120));
+  r = await fetch(base + "/panel/api?action=logs&limit=10", { headers: { "x-admin-token": "adm_test" } });
+  ok(((await r.json()).logs ?? []).some((x: any) => x.errorCode === "context_length_exceeded"), "守卫拦截进了请求日志");
 
   /* 切成 aggregate：网关替老客户端把流聚合成 JSON（下面这些断言验证这条兼容路径） */
   app.ctx.cfg.streamPolicy = "aggregate";

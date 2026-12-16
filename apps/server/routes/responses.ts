@@ -117,12 +117,20 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
   }
 
   if (cfg.contextGuard !== "off") {
-    const limit = ctx.models.limitFor(requestedModel);
-    if (limit > 0) {
+    const ctxInfo = ctx.models.guardContextFor(requestedModel);
+    if (ctxInfo.window > 0) {
       const est = estimateInputTokens(body);
-      const budget = Math.floor(limit * (1 - cfg.contextHeadroom));
+      /* 预算 = min(可用窗口, max(窗口 × (1-余量), 自动压缩阈值))。
+       * 不能抢在 codex 自己的自动压缩（默认 90% 窗口）之前拦截：被网关 400 的请求
+       * 会让 codex 把线程记成"上下文已满"（set_total_tokens_full）并钉死后续所有请求。
+       * 默认余量 0.1 时预算正好等于 90% 窗口（与自动压缩阈值齐平）；调大余量也不会低于它。 */
+      const budget = Math.min(
+        ctxInfo.usable,
+        Math.max(Math.floor(ctxInfo.window * (1 - cfg.contextHeadroom)), ctxInfo.autoCompact)
+      );
       if (est > budget) {
-        const msg = "估算输入 " + est + " tokens 超过模型窗口预算 " + budget + "（context_window=" + limit + "）";
+        const msg = "估算输入 " + est + " tokens 超过模型窗口预算 " + budget
+          + "（context_window=" + ctxInfo.window + "，auto_compact_token_limit=" + ctxInfo.autoCompact + "）";
         if (cfg.contextGuard === "block") {
           reject({ status: 400, code: "context_length_exceeded", message: msg });
           return;

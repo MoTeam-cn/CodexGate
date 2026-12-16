@@ -153,6 +153,14 @@ pub request_country: RequestCountry,
 - `include` 至少含 `reasoning.encrypted_content`；开了输出回放再加 `output.encrypted_content`。
 - `input` 是 item 数组（message / reasoning / function_call / function_call_output / ...），
   不是 chat 的 messages。协议转译的全部难点在这里。
+- 图片是 content part，不是独立的顶层 item，也不是拼进 user 文本里的 base64：
+  - 工具（截图脚本）返回的图在 `custom_tool_call_output.output` / `function_call_output.output` 数组里：
+    `output: [{type:"input_text",...},{type:"input_image",image_url:"data:image/jpeg;base64,...",detail:"original"},...]`。
+    `FunctionCallOutputBody` 序列化为字符串或 `FunctionCallOutputContentItem[]`
+    （`input_text` / `input_image` / `input_audio` / `encrypted_content`）。
+  - 用户发的图在 `message.content[]` 里，与 `input_text` 并列。
+  - 因此估算 token 时**不能递归数所有字符串长度**：base64 会被当成文本，单张 1080p 截图就能虚增数万。
+    见 [context-guard.md](context-guard.md)。
 
 ## 6. SSE 事件与 usage
 
@@ -177,6 +185,12 @@ usage（`response.completed.response.usage`）：
 
 流结束语义：解析器在没有 `response.completed` 就关流时抛 `stream closed before response.completed`
 （sse/responses.rs）。网关转发时**不能**自己造 completed 事件，否则客户端会拿到空响应。
+
+口径提醒：rollout 里 `token_count` 事件的 `info.total_token_usage.total_tokens` 是**多次采样累加**的
+计费值（一条 10 次请求的线程累加出 200,924），不代表当前上下文；判断上下文看
+`last_token_usage.total_tokens`（约 32k）与 `model_context_window`。Codex 的自动压缩阈值是
+`auto_compact_token_limit`（缺省 90% 窗口）。收到 `context_length_exceeded` 时 codex 会
+`set_total_tokens_full`（把线程标成满窗口），所以网关不要抢在自动压缩前返回这个错误。
 
 ## 7. 错误分类（网关冷却策略的依据）
 
