@@ -56,7 +56,9 @@ export const PANEL_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  /* 浏览器直连 GitHub Releases 的兜底（useUpdateCheck 第 2 步）需要放行 api.github.com；
+     以前这里只有 'self'，CSP 会把兜底请求直接拦掉，只剩服务端这一条路 */
+  "connect-src 'self' https://api.github.com",
   "form-action 'none'",
   "frame-ancestors 'none'",
   "base-uri 'none'",

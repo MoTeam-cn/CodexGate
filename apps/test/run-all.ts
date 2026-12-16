@@ -1532,6 +1532,7 @@ async function smokeTests(): Promise<void> {
     {
       const htmlRes = await fetch(base + "/panel/");
       ok((htmlRes.headers.get("content-security-policy") ?? "").includes("default-src 'self'"), "面板 HTML 带 CSP");
+    ok((htmlRes.headers.get("content-security-policy") ?? "").includes("connect-src 'self' https://api.github.com"), "CSP 放行浏览器直连 GitHub Releases 的更新兜底");
       ok((htmlRes.headers.get("cache-control") ?? "").includes("no-store"), "面板 HTML 不缓存（HTML 锁死旧版本最坑）");
       ok(htmlRes.headers.get("x-frame-options") === "DENY", "禁止被 iframe 嵌套");
       ok((htmlRes.headers.get("x-content-type-options") ?? "") === "nosniff", "禁止内容嗅探");

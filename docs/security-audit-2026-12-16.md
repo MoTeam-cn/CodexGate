@@ -92,7 +92,7 @@
 
 ## 修复状态（0.4.24 实施记录，2026-12-16 晚）
 
-审计后已落地并在工作副本验证（测试 614 通过 / 0 失败）：
+审计后已落地并在工作副本验证（测试 616 通过 / 0 失败）：
 
 | 编号 | 修复内容 | 测试 |
 |---|---|---|
@@ -110,6 +110,8 @@
 | L5 | `trustProxy: false`；`X-Forwarded-Proto` 仅采信本机回环来源 | — |
 | L3 | 隐私边界写入 `docs/security.md`；请求日志保留 IP/UA/上游原文用于排障 | 文档 |
 | L2 | 补 `apps/package-lock.json`（lockfileVersion 3）；CI 与 Dockerfile 改用 `npm ci`；Actions 仍以 tag 引用（固定 SHA 需人工核对，留待后续） | CI/Docker 构建 |
+
+补充（0.4.25）：浏览器验证面板时发现 CSP `connect-src 'self'` 把更新检查的「浏览器直连 api.github.com 兜底」拦掉，已放行 `https://api.github.com` 并加断言。
 
 未处理/保留说明：L6（上游响应头原样透传）未改白名单——codex 客户端依赖部分自定义头，改动风险大于收益；
 L7 文档已按现状更新（`README.md`、`docs/security.md`、`docs/implementation.md`）。
