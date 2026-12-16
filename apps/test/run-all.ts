@@ -1221,7 +1221,11 @@ async function unitTests(): Promise<void> {
     const { callUpstreamH2, H2SetupError, closeH2Sessions } = await import("#server/upstream/h2.ts");
     const { readDecoded } = await import("#server/upstream/decode.ts");
     const h2srv = http2.createServer();
+    h2srv.on("sessionError", () => { /* 测试收尾可能带 GOAWAY 关会话，别让测试进程崩 */ });
+    h2srv.on("error", () => { /* ignore */ });
     h2srv.on("stream", (stream, headers) => {
+      /* 测试收尾关闭会话时，挂起的服务端流会收到 ERR_HTTP2_SESSION_ERROR；挂监听防止把测试进程崩掉 */
+      stream.on("error", () => { /* ignore */ });
       if (headers[":path"] === "/hang") return; /* 永远不回响应头：模拟上游卡死 */
       stream.respond({ ":status": 200, "content-type": "text/plain" });
       stream.end("h2-ok");
