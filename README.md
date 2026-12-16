@@ -12,6 +12,7 @@
 - **面板**：挂在 `/panel`，首次访问自己设口令，请求与响应全程 ECDH+AES-GCM 加密
 - **更新检查**：面板直接问 GitHub Releases 拿最新版本，跟后端版本比；结果在浏览器缓存 6 小时
 - **上下文守卫**：输入估算对齐 codex（图片按 patch / 1,844 计，不数 base64），拦截预算不低于 codex 自动压缩阈值；详见 [docs/context-guard.md](docs/context-guard.md)
+- **Fast 模式**：Codex 的 Fast 就是 `service_tier:"priority"`，网关原样透传（日志里 priority 显示为 Fast）；另提供 `<模型>-fast` 虚拟模型 ID（如 `gpt-6.3-astra-fast`）给只认模型名的客户端；详见 [docs/fast-mode.md](docs/fast-mode.md)
 - **依赖**：单进程 + SQLite，不需要 Redis，也不需要 Docker
 
 ## 兼容性：只认流式（Codex 版）

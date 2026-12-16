@@ -974,7 +974,7 @@ async function unitTests(): Promise<void> {
     db2.raw.close();
   console.log("\n[unit] 日志统计（时长 / 首字 / 速度 / token 口径）");
   {
-    const { fmtDuration, fmtSpeed } = await import("@/format.ts");
+    const { fmtDuration, fmtServiceTier, fmtSpeed } = await import("@/format.ts");
     eq(fmtDuration(0), "—", "0 当成没测到");
     eq(fmtDuration(null), "—", "null 给破折号");
     eq(fmtDuration(820), "820ms", "不到 1 秒用毫秒");
@@ -987,6 +987,12 @@ async function unitTests(): Promise<void> {
     eq(fmtSpeed(0, 1000, 200), "—", "没有输出就没有速度");
     eq(fmtSpeed(100, 5000, 1000), "25.0 tok/s", "100 token / 4 秒 = 25 tok/s");
     eq(fmtSpeed(100, 5000, 5000), "—", "首字等于总耗时（没有生成阶段）给破折号");
+
+    /* 服务档位显示：priority 就是 Codex 的 Fast */
+    eq(fmtServiceTier("priority"), "Fast (priority)", "priority 显示成 Fast");
+    eq(fmtServiceTier("FLEX"), "Flex", "flex 显示 Flex");
+    eq(fmtServiceTier(""), "-", "空档位给破折号");
+    eq(fmtServiceTier("default"), "default", "其他档位原样显示");
     eq(fmtSpeed(2000, 21000, 1000), "100 tok/s", "大于 100 时不带小数");
 
     /* token 口径：三种协议的字段名都要认 */
@@ -1238,6 +1244,12 @@ async function unitTests(): Promise<void> {
   eq(rs.reasoning, { effort: "medium" }, "reasoning_effort 映射");
   eq(rs.store, false, "store 恒 false");
   ok(typeof rs.prompt_cache_key === "string" && rs.prompt_cache_key.startsWith("cgw_"), "派生 prompt_cache_key");
+  const rsFastTier = chatToResponses({ model: "gpt-5.1-codex", messages: [], service_tier: "fast" }, { defaultModel: "x" });
+  eq(rsFastTier.service_tier, "priority", "chat service_tier=fast → priority");
+  const rsFlexTier = chatToResponses({ model: "gpt-5.1-codex", messages: [], service_tier: "FLEX" }, { defaultModel: "x" });
+  eq(rsFlexTier.service_tier, "flex", "chat service_tier=flex 直通（大小写不敏感）");
+  const rsAutoTier = chatToResponses({ model: "gpt-5.1-codex", messages: [], service_tier: "auto" }, { defaultModel: "x" });
+  ok(!("service_tier" in rsAutoTier), "chat service_tier=auto/default 不发给上游");
 
   const body = { input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "x" }] }, { type: "reasoning", encrypted_content: "abc" }, { type: "function_call", call_id: "c", name: "f", arguments: "{}" }] };
   ok(hasReasoningItems(body), "识别 reasoning 项");
@@ -1283,6 +1295,67 @@ async function unitTests(): Promise<void> {
     eq(estimateInputTokens({ input: [{ type: "compaction", encrypted_content: "A".repeat(1200) }] }), 100, "compaction 密文按 len/3 再 /4");
     ok(estimateInputTokens({ input: [{ type: "input_audio", audio_url: "data:audio/mpeg;base64," + "A".repeat(400000) }] }) <= 12000, "音频不按 base64 计（按最长 20 分钟预留）");
     eq(estimateInputTokens({ input: [{ type: "message", role: "user", content: [{ type: "input_image", image_url: "https://example.com/a.png", detail: "original" }] }] }), 1844, "非 base64 图片退回 1,844");
+  }
+
+  console.log("[unit] Fast 档位（service_tier=priority）与 -fast 虚拟模型");
+  {
+    const fast = await import("#server/fast.ts");
+    const rawFast = { slug: "m1", service_tiers: [{ id: "priority", name: "Fast", description: "2x speed, increased usage" }] };
+    ok(fast.supportsFastTier(rawFast), "service_tiers 含 priority → 支持 Fast");
+    ok(fast.supportsFastTier({ additional_speed_tiers: ["fast"] }), "additional_speed_tiers 含 fast → 支持 Fast");
+    ok(!fast.supportsFastTier({ service_tiers: [], additional_speed_tiers: [] }), "没有档位 → 不支持 Fast");
+    const entries = [
+      { slug: "m1", raw: rawFast },
+      { slug: "m2", raw: {} },
+      { slug: "m3-fast", raw: { service_tiers: [{ id: "priority", name: "Fast" }] } }
+    ];
+    eq(fast.resolveFastAlias("m1-fast", entries)?.base.slug, "m1", "m1-fast 解析回 m1");
+    eq(fast.resolveFastAlias("m2-fast", entries), null, "基础模型不支持 Fast → 不解析");
+    eq(fast.resolveFastAlias("m3-fast", entries), null, "真实存在的 -fast 模型不被当成别名");
+    eq(fast.fastAliasOf("gpt-6.3-astra-fast"), "gpt-6.3-astra", "fastAliasOf 取基础名");
+    eq(fast.fastAliasOf("gpt-6.3-astra"), null, "非 -fast 后缀返回 null");
+    const alias = fast.fastAliasEntry({ slug: "m1", displayName: "M1", contextWindow: 1, maxContextWindow: 1, autoCompactTokenLimit: 1, raw: { ...rawFast, base_instructions: "keep" } });
+    eq(alias.slug, "m1-fast", "别名 slug");
+    eq(alias.displayName, "M1 (Fast)", "别名显示名带 (Fast)");
+    eq(alias.raw.service_tiers.length, 0, "别名不挂 Fast 档位（避免嵌套开关）");
+    eq(alias.raw.base_instructions, "keep", "别名保留基础说明（客户端目录需要）");
+    eq(rawFast.service_tiers.length, 1, "不修改原始模型条目");
+    const ordered = fast.withPriorityTier({ model: "m1", stream: true, input: [{ type: "message" }] });
+    eq(Object.keys(ordered).join(","), "model,stream,service_tier,input", "service_tier=priority 插在 stream 之后（codex 规范顺序）");
+    eq(ordered.service_tier, "priority", "强制 priority");
+    eq(fast.canonicalServiceTier("fast"), "priority", "fast → priority");
+    eq(fast.canonicalServiceTier("priority"), "priority", "priority 保持");
+    eq(fast.canonicalServiceTier("flex"), "flex", "flex 保持");
+    eq(fast.canonicalServiceTier("auto"), null, "auto 不发给上游");
+    eq(fast.canonicalServiceTier(undefined), null, "缺省不发给上游");
+
+    const fdir = mkTmp("fast-");
+    const fdb = openDb2(fdir);
+    const flog = { debug() {}, info() {}, warn() {}, error() {} } as any;
+    const fsvc = new ModelsService(fdb, loadConfig({}), flog);
+    saveAccountModels(fdb, 1, JSON.stringify({ models: [
+      { slug: "gpt-a", display_name: "GPT A", context_window: 100000, service_tiers: [{ id: "priority", name: "Fast" }], additional_speed_tiers: ["fast"] },
+      { slug: "gpt-b", display_name: "GPT B", context_window: 100000 },
+      { slug: "gpt-c-fast", display_name: "Real Fast", context_window: 100000 }
+    ] }), null);
+    const pub = fsvc.publicList();
+    eq(pub.models.length, 4, "codex 目录：3 个真实 + 1 个 -fast 别名");
+    eq(pub.data.length, 4, "OpenAI 目录：同样 3 + 1");
+    ok(pub.models.some((m: any) => m.slug === "gpt-a-fast" && m.display_name === "GPT A (Fast)"), "生成 gpt-a-fast 别名");
+    ok(!pub.models.some((m: any) => m.slug === "gpt-b-fast"), "不支持 Fast 的模型不生成别名");
+    ok(pub.models.some((m: any) => m.slug === "gpt-c-fast" && m.display_name === "Real Fast"), "真实 -fast 模型原样保留");
+    eq(fsvc.fastBaseFor("gpt-a-fast"), "gpt-a", "fastBaseFor 解析回真实模型");
+    eq(fsvc.fastBaseFor("gpt-b-fast"), null, "不支持 Fast → null");
+    eq(fsvc.fastBaseFor("gpt-c-fast"), null, "真实 -fast 模型不解析");
+    eq(fsvc.fastBaseFor("gpt-a"), null, "普通模型不是别名");
+    const aliasDisabled = new ModelsService(fdb, loadConfig({ MODEL_DISABLED: "gpt-a-fast" }), flog);
+    ok(!aliasDisabled.publicList().models.some((m: any) => m.slug === "gpt-a-fast"), "MODEL_DISABLED 可单独隐藏别名");
+    ok(aliasDisabled.publicList().models.some((m: any) => m.slug === "gpt-a"), "隐藏别名不影响真实模型");
+    const baseDisabled = new ModelsService(fdb, loadConfig({ MODEL_DISABLED: "gpt-a" }), flog);
+    ok(!baseDisabled.publicList().models.some((m: any) => m.slug === "gpt-a-fast"), "隐藏基础模型同时隐藏别名");
+    eq(baseDisabled.fastBaseFor("gpt-a-fast"), "gpt-a", "隐藏基础模型的别名仍返回基础名（路由据此回 404）");
+    fdb.raw.close();
+    fs.rmSync(fdir, { recursive: true, force: true });
   }
 
   console.log("[unit] 指纹对齐（rustls / codex 0.172.0）");
@@ -1924,6 +1997,77 @@ async function smokeTests(): Promise<void> {
   r = await fetch(base + "/panel/api?action=logs&limit=10", { headers: { "x-admin-token": "adm_test" } });
   ok(((await r.json()).logs ?? []).some((x: any) => x.errorCode === "context_length_exceeded"), "守卫拦截进了请求日志");
 
+  /* Fast 模式：-fast 虚拟模型 → 上游收到真实模型 + service_tier=priority */
+  const hitsBeforeFast = mock.hits.length;
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex-fast", stream: true, store: false, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }] })
+  });
+  const fastSse = await r.text();
+  eq(r.status, 200, "gpt-5.1-codex-fast（虚拟模型）200");
+  ok(fastSse.includes("response.completed"), "别名请求正常收到 response.completed");
+  const fastHit = mock.hits.slice(hitsBeforeFast).find((h2: any) => String(h2.path).endsWith("/responses"));
+  const fastSent = JSON.parse(String(fastHit?.body ?? "{}"));
+  eq(fastSent.model, "gpt-5.1-codex", "别名请求发到上游时换回真实模型");
+  eq(fastSent.service_tier, "priority", "别名请求强制 service_tier=priority");
+  ok(!JSON.stringify(fastSent).includes("gpt-5.1-codex-fast"), "上游请求体里不出现别名");
+
+  /* 显式 service_tier：普通模型也透传；fast 归一成 priority */
+  const hitsBeforeTier = mock.hits.length;
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, store: false, service_tier: "fast", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }] })
+  });
+  await r.text();
+  eq(r.status, 200, "显式 service_tier=fast 请求 200");
+  const tierHit = mock.hits.slice(hitsBeforeTier).find((h2: any) => String(h2.path).endsWith("/responses"));
+  const tierSent = JSON.parse(String(tierHit?.body ?? "{}"));
+  eq(tierSent.service_tier, "priority", "显式 service_tier=fast 归一成 priority 透传");
+
+  /* 别名继承基础模型的 Key 白名单；不相关的 Key 仍被拒 */
+  r = await fetch(base + "/panel/api?action=key.create", { method: "POST", headers: admin, body: JSON.stringify({ name: "fast-deny", modelAllow: ["gpt-image-1"] }) });
+  const fastDeny = await r.json();
+  r = await fetch(base + "/v1/responses", {
+    method: "POST", headers: { ...clientHeaders, authorization: "Bearer " + fastDeny.key },
+    body: JSON.stringify({ model: "gpt-5.1-codex-fast", stream: true, input: [] })
+  });
+  const fastDenyBody = await r.json();
+  eq(r.status, 403, "白名单只有别的模型 → 别名 403");
+  eq(fastDenyBody.error?.code, "model_not_allowed", "错误码 model_not_allowed");
+
+  /* chat 入口同样支持 -fast 别名与 service_tier 透传 */
+  const hitsBeforeChatFast = mock.hits.length;
+  r = await fetch(base + "/v1/chat/completions", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex-fast", stream: true, messages: [{ role: "user", content: "hi" }] })
+  });
+  const chatFastSse = await r.text();
+  eq(r.status, 200, "chat 入口的 -fast 别名 200");
+  ok(chatFastSse.includes("chat.completion.chunk"), "chat 流正常");
+  const chatFastHit = mock.hits.slice(hitsBeforeChatFast).find((h2: any) => String(h2.path).endsWith("/responses"));
+  const chatFastSent = JSON.parse(String(chatFastHit?.body ?? "{}"));
+  eq(chatFastSent.model, "gpt-5.1-codex", "chat 别名请求也换回真实模型");
+  eq(chatFastSent.service_tier, "priority", "chat 别名请求也强制 priority");
+
+  const hitsBeforeChatTier = mock.hits.length;
+  r = await fetch(base + "/v1/chat/completions", {
+    method: "POST", headers: clientHeaders,
+    body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, service_tier: "priority", messages: [{ role: "user", content: "hi" }] })
+  });
+  await r.text();
+  eq(r.status, 200, "chat 显式 service_tier=priority 200");
+  const chatTierHit = mock.hits.slice(hitsBeforeChatTier).find((h2: any) => String(h2.path).endsWith("/responses"));
+  eq(JSON.parse(String(chatTierHit?.body ?? "{}")).service_tier, "priority", "chat service_tier=priority 透传");
+
+  /* 日志：model 记别名、sentModel 记真实模型，实锤按真实模型比对 */
+  await new Promise((res2) => setTimeout(res2, 150));
+  r = await fetch(base + "/panel/api?action=logs&limit=30", { headers: { "x-admin-token": "adm_test" } });
+  const fastLogs = (await r.json()).logs ?? [];
+  const fastLogRow = fastLogs.find((x: any) => x.model === "gpt-5.1-codex-fast");
+  ok(!!fastLogRow, "Fast 别名请求进了日志（model=请求别名）");
+  eq(fastLogRow?.sentModel, "gpt-5.1-codex", "日志 sentModel 记真实下发模型");
+  eq(fastLogRow?.modelAudit, "match", "模型实锤按真实模型比对（不误报 mismatch）");
+
   /* 切成 aggregate：网关替老客户端把流聚合成 JSON（下面这些断言验证这条兼容路径） */
   app.ctx.cfg.streamPolicy = "aggregate";
 
@@ -1965,12 +2109,19 @@ async function smokeTests(): Promise<void> {
   // 模型目录（codex 形状 + OpenAI 形状）
   r = await fetch(base + "/v1/models?client_version=0.9.0", { headers: { authorization: "Bearer " + key.key } });
   const mcodex = await r.json();
-  ok(Array.isArray(mcodex.models) && mcodex.models.length === 2, "codex 形状 {models:[…]}");
+  ok(Array.isArray(mcodex.models) && mcodex.models.length === 3, "codex 形状 {models:[…]}（2 个真实 + gpt-5.1-codex-fast）");
+  ok(mcodex.models.some((m: any) => m.slug === "gpt-5.1-codex-fast"), "codex 形状带 -fast 虚拟模型");
+  ok(!mcodex.models.some((m: any) => m.slug === "gpt-image-1-fast"), "不支持 Fast 的模型不生成别名");
   r = await fetch(base + "/v1/models", { headers: { authorization: "Bearer " + key.key } });
   const mlist = await r.json();
   eq(mlist.object, "list", "OpenAI 形状 object=list");
   ok(mlist.data[0].id === "gpt-5.1-codex", "模型 id");
   ok(mlist.data[0].context_window === 272000, "带 context_window");
+  ok(mlist.data.some((m: any) => m.id === "gpt-5.1-codex-fast"), "OpenAI 形状也带 -fast 虚拟模型");
+  r = await fetch(base + "/v1/models/gpt-5.1-codex-fast", { headers: { authorization: "Bearer " + key.key } });
+  const fastModel = await r.json();
+  eq(r.status, 200, "GET /v1/models/gpt-5.1-codex-fast 200");
+  eq(fastModel.id, "gpt-5.1-codex-fast", "别名模型可查");
 
   // 模型目录按账号 + 探活（上游强制流式）
   r = await fetch(base + "/panel/api?action=models.refresh", { method: "POST", headers: admin, body: JSON.stringify({ accountId: acc1.id }) });

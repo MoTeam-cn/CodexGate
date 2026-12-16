@@ -30,6 +30,8 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
       shell_type: "shell_command", visibility: "list", supported_in_api: true, priority: 1,
       support_verbosity: true, context_window: 272000, max_context_window: 272000,
       auto_compact_token_limit: 244800, effective_context_window_percent: 95,
+      service_tiers: [{ id: "priority", name: "Fast", description: "2x speed, increased usage" }],
+      default_service_tier: null, additional_speed_tiers: ["fast"],
       truncation_policy: { mode: "tokens", limit: 10000 }, experimental_supported_tools: [],
       input_modalities: ["text", "image"]
     },

@@ -5,6 +5,7 @@ import { loadModelSnapshot, saveModelSnapshot } from "#server/store/settings.ts"
 import { listAccounts, isHealthy } from "#server/store/accounts.ts";
 import { listAccountModels, loadAccountModels, saveAccountModels } from "#server/store/models.ts";
 import { normalizeModelName } from "#server/audit/model-audit.ts";
+import { buildPublicModelList, fastAliasOf, resolveFastAlias } from "#server/fast.ts";
 import { nowSec } from "#server/utils.ts";
 import type { Account, Config } from "#server/types.ts";
 import type { Db } from "#server/store/db.ts";
@@ -166,23 +167,21 @@ export class ModelsService {
     return { window, usable, autoCompact };
   }
 
-  /** 对外 /v1/models：codex 形状（models[]）与 OpenAI 形状（data[]）同时给 */
+  /**
+   * `<model>-fast` 虚拟模型 ID → 真实基础模型 slug；不是别名 / 基础模型不支持 Fast → null。
+   * 基础模型被 MODEL_DISABLED 隐藏时也返回基础名，让路由按"模型已被网关隐藏"回 404（而不是 503）。
+   */
+  fastBaseFor(model: string): string | null {
+    const hit = resolveFastAlias(model, this.unionEntries());
+    if (hit) return hit.base.slug;
+    const aliasBase = fastAliasOf(model);
+    if (aliasBase && this.cfg.modelDisabled.includes(aliasBase)) return aliasBase;
+    return null;
+  }
+
+  /** 对外 /v1/models：codex 形状（models[]）与 OpenAI 形状（data[]）同时给，带 `-fast` 虚拟模型 */
   publicList(): any {
-    const union = this.unionEntries();
-    const now = nowSec();
-    const models = union.map((m) => m.raw);
-    const data = union.map((m) => ({
-      id: m.slug,
-      object: "model",
-      created: now,
-      owned_by: "openai",
-      context_window: m.contextWindow || null,
-      max_context_window: m.maxContextWindow || null,
-      auto_compact_token_limit: m.autoCompactTokenLimit || null,
-      display_name: m.displayName || null,
-      supports_reasoning: Array.isArray(m.raw?.supported_reasoning_levels) ? m.raw.supported_reasoning_levels.length > 0 : null
-    }));
-    return { object: "list", data, models };
+    return buildPublicModelList(this.unionEntries(), this.cfg.modelDisabled, nowSec());
   }
 
   /** 面板用：某账号的模型清单（含上下文窗口） */

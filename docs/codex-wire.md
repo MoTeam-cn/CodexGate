@@ -153,6 +153,10 @@ pub request_country: RequestCountry,
 - `include` 至少含 `reasoning.encrypted_content`；开了输出回放再加 `output.encrypted_content`。
 - `input` 是 item 数组（message / reasoning / function_call / function_call_output / ...），
   不是 chat 的 messages。协议转译的全部难点在这里。
+- `service_tier` 是 Codex 的 Fast 档位：模型目录的 `service_tiers` 里 `{id:"priority", name:"Fast", description:"2x speed, increased usage"}`
+  （部分模型 1.5x），另有兼容字段 `additional_speed_tiers: ["fast"]`。客户端选 Fast 后请求体带
+  `"service_tier":"priority"`（config 写 `"fast"` 也会归一成 `priority`；默认档不发这个字段）。
+  Codex 的 Fast 开关和自定义 provider 无关（custom provider 一样发 priority）；网关透传即可，见 [fast-mode.md](fast-mode.md)。
 - 图片是 content part，不是独立的顶层 item，也不是拼进 user 文本里的 base64：
   - 工具（截图脚本）返回的图在 `custom_tool_call_output.output` / `function_call_output.output` 数组里：
     `output: [{type:"input_text",...},{type:"input_image",image_url:"data:image/jpeg;base64,...",detail:"original"},...]`。

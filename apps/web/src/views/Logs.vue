@@ -11,7 +11,7 @@ import { auditOf } from "@/labels";
 import AuditTag from "@/components/AuditTag.vue";
 import { callQuery, fmtTime, type LogRow } from "@/api";
 import { outcomeOf, protocolOf } from "@/labels";
-import { fmtDuration, fmtSpeed } from "@/format.ts";
+import { fmtDuration, fmtServiceTier, fmtSpeed } from "@/format.ts";
 import { useIsMobile } from "@/useMedia";
 import { errText, toast } from "@/ui";
 
@@ -77,7 +77,7 @@ const columns: DataTableColumns<LogRow> = [
     }
   },
   { title: tSrc("实锤"), key: "modelAudit", width: 132, render: (r) => h(AuditTag, { verdict: r.modelAudit, engineOk: r.engineOk }) },
-  { title: tSrc("服务档位"), key: "serviceTier", width: 100, render: (r) => r.serviceTier || "-" },
+  { title: tSrc("服务档位"), key: "serviceTier", width: 120, render: (r) => fmtServiceTier(r.serviceTier) },
   { title: tSrc("思考强度"), key: "reasoningEffort", width: 96, render: (r) => r.reasoningEffort || "-" },
   { title: tSrc("账号"), key: "accountId", width: 68, render: (r) => (r.accountId ?? "-") },
   { title: tSrc("状态"), key: "status", width: 72, render: (r) => h(NTag, { size: "small", bordered: false, type: r.status === 200 ? "success" : "warning" }, { default: () => String(r.status) }) },
@@ -208,7 +208,7 @@ onMounted(load);
             ↳ {{ r.responseModel }}
           </div>
           <div class="dim mono" style="font-size: 11px; margin-top: 4px">{{ tSrc("输入") }}{{ r.inputTokens }}{{ tSrc("/ 缓存") }}{{ r.cachedInputTokens }}{{ tSrc("/ 输出") }}{{ r.outputTokens }} · {{ fmtDuration(r.latencyMs) }}<span v-if="r.ttftMs"> · {{ tSrc("首字") }}{{ fmtDuration(r.ttftMs) }}</span> · {{ fmtSpeed(r.outputTokens, r.latencyMs, r.ttftMs) }}{{ tSrc(" · 账号 #") }}{{ r.accountId ?? "-" }}
-            <span v-if="r.serviceTier"> · {{ r.serviceTier }}</span>
+            <span v-if="r.serviceTier"> · {{ fmtServiceTier(r.serviceTier) }}</span>
           </div>
           <div v-if="r.detail" class="dim mono" style="font-size: 11px; margin-top: 2px">{{ r.detail.slice(0, 90) }}</div>
         </n-card>

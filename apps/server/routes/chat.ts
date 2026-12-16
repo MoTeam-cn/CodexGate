@@ -13,6 +13,7 @@ import { chatToResponses } from "#server/translate/chat-to-responses.ts";
 import { collectResponseSse } from "#server/translate/collect.ts";
 import { createSSETap } from "#server/upstream/sse.ts";
 import { stripUnsupported } from "#server/upstream/normalize.ts";
+import { withPriorityTier } from "#server/fast.ts";
 import { detailFor, hintFor } from "#server/selfuse.ts";
 import { StringDecoder } from "node:string_decoder";
 import { isContentDelta } from "#server/ttft.ts";
@@ -31,13 +32,14 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   const key = auth.apiKey;
   const clientPairs = rawHeaderPairs(req.rawHeaders);
 
-  /** 日志里用的模型名（解析出请求体之后再填） */
+  /** 日志里用的模型名（解析出请求体之后再填）：model 记客户端请求名，sentModel 记实际下发模型 */
   let logModel = "";
+  let logSentModel = "";
 
   /** 网关自己拒绝也要进日志（详见 responses.ts 里同名工具） */
   const reject = (o: { status: number; code: string; message: string; type?: string }): void => {
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "chat", model: logModel, sentModel: logModel,
+      reqId, ts: nowSec(), protocol: "chat", model: logModel, sentModel: logSentModel || logModel,
       status: o.status, outcome: o.status >= 500 ? "upstream_error" : "client_error", errorCode: o.code,
       latencyMs: Date.now() - started, accountId: null, keyId: key?.id ?? null,
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
@@ -56,18 +58,24 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
 
   const fallbackModel = ctx.models.firstSlug();
   const model = String(chatReq.model ?? fallbackModel);
+  /* `<真实模型>-fast` 虚拟模型：换回真实模型并强制 Fast 档位；日志 model 记请求名、sentModel 记下发名 */
+  const fastBase = ctx.models.fastBaseFor(model);
+  const sentModel = fastBase ?? model;
   logModel = model;
+  logSentModel = sentModel;
 
   /* 请求摘要进日志：排查"客户端到底发了什么/要不要流式"时这是唯一线索 */
   const reqSummary = "stream=" + (chatReq.stream === true ? 1 : 0) +
     " msgs=" + (Array.isArray(chatReq.messages) ? chatReq.messages.length : 0) +
     " tools=" + (Array.isArray(chatReq.tools) ? chatReq.tools.length : 0);
 
-  if (cfg.modelDisabled.includes(model)) {
+  if (cfg.modelDisabled.includes(model) || cfg.modelDisabled.includes(sentModel)) {
     reject({ status: 404, code: "model_not_found", message: "模型 " + model + " 已被网关隐藏" });
     return;
   }
-  if (key && key.modelAllow.length && !key.modelAllow.includes(model)) {
+  const modelAllowed = !key || !key.modelAllow.length
+    || key.modelAllow.includes(model) || key.modelAllow.includes(sentModel);
+  if (key && !modelAllowed) {
     reject({ status: 403, code: "model_not_allowed", message: "该 Key 不允许使用模型 " + model });
     return;
   }
@@ -88,14 +96,16 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     });
     return;
   }
-  const rsBody = chatToResponses(chatReq, { defaultModel: fallbackModel });
+  let rsBody = chatToResponses(chatReq, { defaultModel: fallbackModel });
+  rsBody.model = sentModel;
+  if (fastBase) rsBody = withPriorityTier(rsBody);
   /* 上游只支持流式，且不认 temperature/top_p 这类采样参数：统一剥掉再发 */
   const strippedParams = stripUnsupported(rsBody);
   if (rsBody.stream === true && !rsBody.stream_options) {
     rsBody.stream_options = { reasoning_summary_delivery: "sequential_cutoff" };
   }
   if (strippedParams.dropped.length) log.warn("chat 请求剥掉了上游不支持的参数：" + strippedParams.dropped.join(","));
-  const pick = scheduler.pick({ sessionKey: sessionKey.key, kind: sessionKey.kind, exclude: new Set(), keyMode: key?.reasoningConflict ?? null, model, protocol: "chat" });
+  const pick = scheduler.pick({ sessionKey: sessionKey.key, kind: sessionKey.kind, exclude: new Set(), keyMode: key?.reasoningConflict ?? null, model: sentModel, protocol: "chat" });
   if (!pick.account) {
     reject({
       status: 503, code: "no_available_account", type: "server_error",
@@ -106,7 +116,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   const account = await ctx.credentials.ensure(pick.account.id).catch(() => null);
   if (!account) {
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel
         , status: 502, outcome: "upstream_error", errorCode: "credential_unavailable",
       latencyMs: Date.now() - started, accountId: pick.account.id, keyId: key?.id ?? null,
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
@@ -130,7 +140,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     });
   } catch (e: any) {
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model, accountId: account.id, keyId: key?.id ?? null,
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel, accountId: account.id, keyId: key?.id ?? null,
       status: 502, outcome: "upstream_error", errorCode: "upstream_unreachable",
       latencyMs: Date.now() - started, clientIp: String(req.socket.remoteAddress ?? ""),
       userAgent: headerValue(req.headers["user-agent"]), detail: truncate("上游不可达：" + e.message, 600)
@@ -193,7 +203,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
       scheduler.report(account.id, "cooldown", 600, "chat 401 after refresh: " + refreshError.slice(0, 120));
     }
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model, accountId: account.id, keyId: key?.id ?? null,
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel, accountId: account.id, keyId: key?.id ?? null,
       status: upstream.status, outcome: "upstream_error", errorCode: fail.code || fail.kind,
       latencyMs: Date.now() - started, clientIp: String(req.socket.remoteAddress ?? ""),
       userAgent: headerValue(req.headers["user-agent"]),
@@ -230,12 +240,13 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     }
     const audit = new ModelAudit();
     audit.observe(parsed, "response.completed");
-    const verdict = modelVerdict(model, audit.model());
+    const verdict = modelVerdict(sentModel, audit.model());
     const usage = usageFromResponseBody(parsed);
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model, responseModel: audit.model(), modelAudit: verdict,
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel, responseModel: audit.model(), modelAudit: verdict,
       accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
       status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage,
+      serviceTier: audit.serviceTier(), reasoningEffort: String(chatReq.reasoning_effort ?? ""),
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
       detail: reqSummary
     });
@@ -295,10 +306,11 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     if (!finished) res.write("data: [DONE]\n\n");
     res.end();
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "chat", model, sentModel: model,
-      responseModel: audit.model(), modelAudit: modelVerdict(model, audit.model()),
+      reqId, ts: nowSec(), protocol: "chat", model, sentModel,
+      responseModel: audit.model(), modelAudit: modelVerdict(sentModel, audit.model()),
       accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
       status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage,
+      serviceTier: audit.serviceTier(), reasoningEffort: String(chatReq.reasoning_effort ?? ""),
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
       detail: reqSummary
     });
@@ -313,11 +325,11 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     if (!finished) {
       try {
         insertRequestLog(db, {
-          reqId, ts: nowSec(), protocol: "chat", model, sentModel: model,
-          responseModel: audit.model(), modelAudit: modelVerdict(model, audit.model()),
+          reqId, ts: nowSec(), protocol: "chat", model, sentModel,
+          responseModel: audit.model(), modelAudit: modelVerdict(sentModel, audit.model()),
           accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
           status: 200, outcome: "stream_error", errorCode: "stream_error",
-          latencyMs: Date.now() - started, ttftMs, usage,
+          latencyMs: Date.now() - started, ttftMs, usage, serviceTier: audit.serviceTier(),
           clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
           detail: truncate(reqSummary + " " + e.message, 400)
         });

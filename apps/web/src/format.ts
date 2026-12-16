@@ -33,3 +33,17 @@ export function fmtSpeed(outputTokens: number, latencyMs: number, ttftMs?: numbe
   if (!Number.isFinite(tps) || tps <= 0) return "—";
   return (tps >= 100 ? tps.toFixed(0) : tps.toFixed(1)) + " tok/s";
 }
+
+/**
+ * 服务档位显示名：上游返回的是请求值（priority/flex），
+ * 面板上把 priority 标成 Fast（就是 Codex 的 Fast 模式，2x speed, increased usage）。
+ */
+export function fmtServiceTier(tier: string | null | undefined): string {
+  const t = String(tier ?? "").trim();
+  if (!t) return "-";
+  const low = t.toLowerCase();
+  if (low === "priority" || low === "fast") return "Fast (priority)";
+  if (low === "flex") return "Flex";
+  if (low === "ultrafast") return "Ultra Fast";
+  return t;
+}

@@ -431,6 +431,11 @@ support_verbosity / visibility / supported_in_api / priority / use_responses_lit
   （默认 90% 窗口）之前拦截，否则 codex 收到 400 会把线程标成"上下文已满"并钉死。超限返回
   `400 context_length_exceeded`（**必须用上游同一 error.code**；上游真超限也是这个码）。
   详见 [context-guard.md](context-guard.md)。
+- Fast 模式：Codex 的 Fast 不是模型，是目录 `service_tiers` 里的档位（id `priority`、name `Fast`）；选中后请求体带
+  `service_tier:"priority"`（config 的 `"fast"` 归一到它，默认档不发）。网关透传并记 `service_tier`；
+  `/v1/chat/completions` 把 fast/priority 映射成 priority、flex 直通。另提供 `<模型>-fast` 虚拟模型 ID：
+  `/v1/models` 两种形状都列，请求换回真实模型并强制 priority（Key 白名单允许基础模型即可用别名；
+  日志 model=别名、sentModel=基础模型）。详见 [fast-mode.md](fast-mode.md)。
 - `MODEL_DISABLED` + 面板勾选取并集，隐藏 = 不在 `/v1/models` 且推理端点拒收 `model_not_found`。
 
 ## 11. 转译层

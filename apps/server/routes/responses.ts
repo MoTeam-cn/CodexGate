@@ -18,6 +18,7 @@ import { evaluateEngine } from "#server/audit/engine-signal.ts";
 import { observeRateLimitHeaders } from "#server/pool/usage.ts";
 import { relayTurnState } from "#server/pool/turn-state.ts";
 import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "#server/translate/reasoning.ts";
+import { withPriorityTier } from "#server/fast.ts";
 import { collectResponseSse } from "#server/translate/collect.ts";
 import { detailFor, hintFor } from "#server/selfuse.ts";
 import { isContentDelta } from "#server/ttft.ts";
@@ -38,15 +39,16 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
   const key = auth.apiKey;
   const clientPairs = rawHeaderPairs(req.rawHeaders);
 
-  /** 日志里用的模型名（解析出 body 之后再填） */
+  /** 日志里用的模型名（解析出 body 之后再填）：请求的是别名就记别名，sentModel 记真实下发模型 */
   let logModel = "";
+  let logSentModel = "";
   /**
    * 网关自己拒绝的请求也要进日志 —— 否则面板上"这次请求从来没发生过"。
    * （上游报错/成功日志在下面各分支里；这里专管提前 return 的那些）
    */
   const reject = (o: { status: number; code: string; message: string; type?: string }): void => {
     insertRequestLog(db, {
-      reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel: logModel,
+      reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel: logSentModel || logModel,
       status: o.status, outcome: o.status >= 500 ? "upstream_error" : "client_error", errorCode: o.code,
       latencyMs: Date.now() - started, accountId: null, keyId: key?.id ?? null,
       clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
@@ -99,20 +101,37 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
   /* 请求规范化：去掉 chat 专有字段、补 codex 必带项，避免上游把这次请求看成"转译器" */
   const normalized = normalizeBody(body, { mode: cfg.bodyNormalize, hasReasoning: hasReasoningItems(body) });
   body = normalized.body;
+
+  /*
+   * 模型名解析：`<真实模型>-fast` 是网关提供的虚拟模型 ID → 换回真实模型，强制 Fast 档位。
+   * 请求里显式带 service_tier:"fast" 的也归一成上游认的 "priority"。
+   * 日志里 model 记客户端请求名、sentModel 记实际发给上游的模型名。
+   */
+  const clientModel = String(body.model ?? ctx.models.firstSlug());
+  const fastBase = ctx.models.fastBaseFor(clientModel);
+  const sentModel = fastBase ?? clientModel;
+  if (fastBase) {
+    body.model = sentModel;
+    body = withPriorityTier(body);
+  } else if (typeof body.service_tier === "string" && body.service_tier.trim().toLowerCase() === "fast") {
+    body.service_tier = "priority";
+  }
   const requestedTier = typeof body.service_tier === "string" ? body.service_tier : "";
   const requestedEffort = String(body?.reasoning?.effort ?? "");
-  const fingerprint = promptFingerprint(body, String(body.model ?? ctx.models.firstSlug()));
+  const fingerprint = promptFingerprint(body, sentModel);
 
-  const requestedModel = String(body.model ?? ctx.models.firstSlug());
-  logModel = requestedModel;
+  const requestedModel = sentModel;
+  logModel = clientModel;
+  logSentModel = sentModel;
 
-
-  if (cfg.modelDisabled.includes(requestedModel)) {
-    reject({ status: 404, code: "model_not_found", message: "模型 " + requestedModel + " 已被网关隐藏" });
+  if (cfg.modelDisabled.includes(clientModel) || cfg.modelDisabled.includes(sentModel)) {
+    reject({ status: 404, code: "model_not_found", message: "模型 " + clientModel + " 已被网关隐藏" });
     return;
   }
-  if (key && key.modelAllow.length && !key.modelAllow.includes(requestedModel)) {
-    reject({ status: 403, code: "model_not_allowed", message: "该 Key 不允许使用模型 " + requestedModel });
+  const modelAllowed = !key || !key.modelAllow.length
+    || key.modelAllow.includes(clientModel) || key.modelAllow.includes(sentModel);
+  if (key && !modelAllowed) {
+    reject({ status: 403, code: "model_not_allowed", message: "该 Key 不允许使用模型 " + clientModel });
     return;
   }
 
@@ -193,7 +212,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       exclude.add(pick.account.id);
       if (attempt >= 3) {
         insertRequestLog(db, {
-          reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+          reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel,
           status: 502, outcome: "upstream_error", errorCode: "credential_unavailable",
           latencyMs: Date.now() - started, accountId: pick.account.id, keyId: key?.id ?? null,
           clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
@@ -237,7 +256,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       exclude.add(account.id);
       if (attempt >= 3) {
         insertRequestLog(db, {
-          reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+          reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel,
           status: 502, outcome: "upstream_error", errorCode: "upstream_unreachable",
           latencyMs: Date.now() - started, accountId: account.id, keyId: key?.id ?? null,
           clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
@@ -289,7 +308,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       }
 
       insertRequestLog(db, {
-        reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+        reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel,
         status: upstream.status, outcome: "upstream_error", errorCode: fail.code || fail.kind,
         accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
         latencyMs: Date.now() - started, reasoningStripped: stripped,
@@ -330,7 +349,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       const finalResponse = collected.response;
       if (!finalResponse) {
         insertRequestLog(db, {
-          reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+          reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel,
           accountId: account.id, keyId: key?.id ?? null, status: 502, outcome: "upstream_error",
           errorCode: "aggregate_failed", latencyMs: Date.now() - started,
           clientIp: String(req.socket.remoteAddress ?? ""), userAgent: headerValue(req.headers["user-agent"]),
@@ -341,10 +360,10 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       }
       const audit = new ModelAudit();
       audit.observe(finalResponse, "response.completed");
-      const verdict = modelVerdict(requestedModel, audit.model());
+      const verdict = modelVerdict(sentModel, audit.model());
       const usage = usageFromResponseBody(finalResponse);
       insertRequestLog(db, {
-        reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+        reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel,
         responseModel: audit.model(), modelAudit: verdict,
         accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
         status: 200, outcome: "ok", latencyMs: Date.now() - started, ttftMs, usage, reasoningStripped: stripped,
@@ -400,14 +419,14 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     const finish = (outcome: string, errorCode = "") => {
       if (finished) return;
       finished = true;
-      const verdict = modelVerdict(requestedModel, audit.model());
+      const verdict = modelVerdict(sentModel, audit.model());
       const observedTier = audit.serviceTier();
       const tierDowngraded = !!requestedTier && !!observedTier && requestedTier.toLowerCase() !== observedTier.toLowerCase();
       if (tierDowngraded) {
         ctx.runtimeLog.add("warn", "服务档位下降 req=" + reqId + " account=" + account.id + " 请求=" + requestedTier + " 实得=" + observedTier);
       }
       insertRequestLog(db, {
-        reqId, ts: nowSec(), protocol: "responses", model: requestedModel, sentModel: requestedModel,
+        reqId, ts: nowSec(), protocol: "responses", model: logModel, sentModel,
         responseModel: audit.model(), modelAudit: verdict,
         engineOk: engine === "engine_ok" ? true : engine === "engine_missing" ? false : null,
         accountId: account.id, keyId: key?.id ?? null, sessionId: built.sessionId, threadId: built.threadId,
@@ -423,7 +442,7 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       });
       if (key) addKeyUsage(db, key.id, usage, today());
       if (verdict === "mismatch") {
-        ctx.runtimeLog.add("warn", "模型不匹配 req=" + reqId + " account=" + account.id + " sent=" + requestedModel + " got=" + audit.model());
+        ctx.runtimeLog.add("warn", "模型不匹配 req=" + reqId + " account=" + account.id + " sent=" + sentModel + " got=" + audit.model());
       }
     };
 

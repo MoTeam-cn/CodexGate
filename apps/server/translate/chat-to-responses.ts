@@ -1,4 +1,5 @@
 import { deriveHex } from "#server/utils.ts";
+import { canonicalServiceTier } from "#server/fast.ts";
 
 function textOf(content: any): string {
   if (typeof content === "string") return content;
@@ -14,9 +15,12 @@ function textOf(content: any): string {
  * 所以走这条路的请求一律按"无状态单轮 + 无 reasoning 回放"处理。
  */
 export function chatToResponses(request: any, opts: { defaultModel: string; cacheKeySeed?: string }): any {
+  /* OpenAI chat 的 service_tier：priority/flex 直通；fast 归一成 priority；auto/default 不发给上游 */
+  const tier = canonicalServiceTier(request.service_tier);
   const out: any = {
     model: String(request.model ?? opts.defaultModel),
     stream: request.stream === true,
+    ...(tier ? { service_tier: tier } : {}),
     store: false,
     tool_choice: "auto",
     parallel_tool_calls: true,
