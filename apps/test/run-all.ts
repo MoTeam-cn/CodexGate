@@ -1146,7 +1146,7 @@ async function unitTests(): Promise<void> {
   console.log("\n[unit] 超时兜底（读请求体 / 读上游响应体不会挂死）与冷却单位");
   {
     const { EventEmitter } = await import("node:events");
-    const { readRaw } = await import("#server/http/body.ts");
+    const { readRaw, classifyClientBodyError } = await import("#server/http/body.ts");
     const { readDecoded } = await import("#server/upstream/decode.ts");
 
     /* 客户端发一半不发：readRaw 必须超时报错，而不是永远等 */
@@ -1159,6 +1159,19 @@ async function unitTests(): Promise<void> {
     const bodyErr = await readRaw(fakeReq, 1024, 150).then(() => null, (e: any) => e);
     ok(!!bodyErr && bodyErr.code === "body_timeout", "读客户端请求体超时会报 body_timeout");
     ok(Date.now() - t0 < 3000, "而且是在超时窗口内返回的，不会挂死");
+
+    /* 客户端中途断开：要能区分出来，v1 兜底据此记 499 client_error，而不是 502 handler_error */
+    const abortReq: any = new EventEmitter();
+    abortReq.destroy = () => { /* nothing */ };
+    const abortP = readRaw(abortReq, 1024, 5000).then(() => null, (e: any) => e);
+    abortReq.emit("aborted");
+    const abortErr = await abortP;
+    ok(!!abortErr && abortErr.code === "client_aborted", "客户端断开报 client_aborted（不再只是一句无码的 client aborted）");
+    eq(classifyClientBodyError(abortErr)?.status, 499, "client aborted 归为客户端的 499，不记网关 502");
+    eq(classifyClientBodyError(abortErr)?.errorCode, "client_aborted", "错误码 client_aborted");
+    eq(classifyClientBodyError(bodyErr)?.status, 408, "body_timeout 归为 408 客户端错误");
+    eq(classifyClientBodyError(new Error("request body too large"))?.errorCode, "body_too_large", "请求体超限归为 413 body_too_large");
+    eq(classifyClientBodyError(new Error("boom")), null, "真正的内部异常仍走 handler_error，不误分类");
 
     /* 上游发完不关连接（keep-alive）：readDecoded 必须空闲超时 */
     const stream: any = new EventEmitter();
@@ -1199,6 +1212,58 @@ async function unitTests(): Promise<void> {
     sdb.raw.close();
     fs.rmSync(sdir, { recursive: true, force: true });
     clearInterval(keepAlive);
+  }
+
+  console.log("\n[unit] HTTP/2 响应头前超时不能崩进程（PassThrough 未处理 error 回归）");
+  {
+    const http2 = await import("node:http2");
+    const net = await import("node:net");
+    const { callUpstreamH2, H2SetupError, closeH2Sessions } = await import("#server/upstream/h2.ts");
+    const { readDecoded } = await import("#server/upstream/decode.ts");
+    const h2srv = http2.createServer();
+    h2srv.on("stream", (stream, headers) => {
+      if (headers[":path"] === "/hang") return; /* 永远不回响应头：模拟上游卡死 */
+      stream.respond({ ":status": 200, "content-type": "text/plain" });
+      stream.end("h2-ok");
+    });
+    await new Promise<void>((r) => h2srv.listen(0, "127.0.0.1", r));
+    const h2port = (h2srv.address() as any).port;
+    /* 极简 HTTP CONNECT 代理：proxyTls="terminated" 走明文 h2c，不依赖 TLS 证书 */
+    const proxy = net.createServer((client) => {
+      let buf = Buffer.alloc(0);
+      const onData = (c: Buffer) => {
+        buf = Buffer.concat([buf, c]);
+        const idx = buf.indexOf("\r\n\r\n");
+        if (idx < 0) return;
+        client.removeListener("data", onData);
+        const target = String(buf.subarray(0, idx).toString("latin1").split("\r\n")[0]).split(" ")[1] ?? "";
+        const cut = target.lastIndexOf(":");
+        const host = target.slice(0, cut), port = Number(target.slice(cut + 1));
+        const up = net.connect(port, host, () => {
+          client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          const rest = buf.subarray(idx + 4);
+          if (rest.length) up.write(rest);
+          up.pipe(client); client.pipe(up);
+        });
+        up.on("error", () => client.destroy());
+      };
+      client.on("data", onData);
+      client.on("error", () => { /* ignore */ });
+    });
+    await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+    const pport = (proxy.address() as any).port;
+    const cfg: any = { transportAlpn: "h2,http/1.1", upstreamProxy: "http://127.0.0.1:" + pport, proxyTls: "terminated", upstreamTimeoutMs: 200 };
+    const base = "http://127.0.0.1:" + h2port;
+    const timeoutErr = await callUpstreamH2(cfg, base + "/hang", { headers: {} }).then(() => null, (e: any) => e);
+    ok(!!timeoutErr, "响应头前超时必须 reject");
+    ok(timeoutErr instanceof H2SetupError, "超时是 H2SetupError，上层可回落 HTTP/1.1 重试（旧实现会 uncaughtException 崩进程）");
+    const call = await callUpstreamH2(cfg, base + "/ok", { headers: {} });
+    eq(call.status, 200, "正常 h2 请求仍可用");
+    const h2body = await readDecoded(call.stream, call.headers, 1024, 2000);
+    eq(h2body.toString("utf8"), "h2-ok", "正常 h2 响应体能读完整");
+    closeH2Sessions();
+    await new Promise<void>((r) => h2srv.close(() => r()));
+    await new Promise<void>((r) => proxy.close(() => r()));
   }
 
   console.log("[unit] 上游错误信息拆壳");
@@ -2243,6 +2308,28 @@ async function smokeTests(): Promise<void> {
   ok(ov.accounts.total === 1 && ov.keys >= 1, "概览统计（账号 1 个，Key 至少 1 个，含多模型白名单那条）");
 
   /*
+   * 客户端上传请求体中途断开：不能记成 502 handler_error，应记 499/client_error/client_aborted，
+   * 运行日志只记一条 info；否则用户取消/代理断线会在面板上冒出一条吓人的"请求处理异常"。
+   */
+  {
+    const http = await import("node:http");
+    const u = new URL(base + "/v1/responses");
+    await new Promise<void>((resolve) => {
+      const cref = http.request({
+        hostname: u.hostname, port: Number(u.port), path: u.pathname + u.search, method: "POST",
+        headers: {
+          authorization: "Bearer " + key.key, "content-type": "application/json", "content-length": "999999",
+          "user-agent": "codex_cli_rs/0.172.0 (Windows 11; x86_64)", originator: "codex_cli_rs"
+        }
+      });
+      cref.on("error", () => { /* 预期：destroy 触发 ECONNRESET */ });
+      cref.write('{"model":"gpt-5.1-codex","stream":true,"input":[');
+      setTimeout(() => { cref.destroy(); resolve(); }, 250);
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
+  }
+
+  /*
    * 日志唯一性：等兜底日志的窗口（4s）过去，再确认每条请求只有一行。
    * 之前的坑是 v1 与路由各生成一个 reqId，去重失效 → 每次请求两行。
    */
@@ -2258,6 +2345,14 @@ async function smokeTests(): Promise<void> {
   const withTtft = finalLogs.filter((x: any) => typeof x.ttftMs === "number" && x.ttftMs > 0);
   ok(withTtft.length >= 1, "首字耗时落库（TTFT > 0）");
   ok(withTtft.every((x: any) => x.ttftMs <= x.latencyMs), "首字耗时不会大于总耗时");
+
+  const abortedRow = finalLogs.find((x: any) => x.errorCode === "client_aborted");
+  ok(abortedRow?.status === 499 && abortedRow?.outcome === "client_error", "客户端中途断开记为 499/client_error/client_aborted，不是 502 handler_error");
+  ok(!finalLogs.some((x: any) => x.errorCode === "handler_error" && String(x.detail).includes("client aborted")), "client aborted 不再被记成网关内部异常");
+  r = await fetch(base + "/panel/api?action=runtimeLogs&limit=200", { headers: admin });
+  const rl = (await r.json()).logs ?? [];
+  ok(rl.some((x: any) => x.level === "info" && String(x.msg).includes("客户端提前结束")), "客户端断开在运行日志里只记 info");
+  ok(!rl.some((x: any) => x.level === "error" && String(x.msg).includes("client aborted")), "client aborted 不再出现在运行日志 error");
 
   await app.close();
   await mock.close();

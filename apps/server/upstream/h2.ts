@@ -80,28 +80,56 @@ export async function callUpstreamH2(cfg: Config, url: string, opts: {
   const req = session.request({ ":method": opts.method ?? "POST", ":path": u.pathname + u.search, ...headers }, { endStream: !hasBody });
   const idleMs = opts.timeoutMs ?? cfg.upstreamTimeoutMs;
   const pt = new PassThrough();
+  /*
+   * 兜底监听：PassThrough 的 'error' 在没有监听者时会变成未捕获异常，直接崩掉进程。
+   * 正常路径上调用方会自己监听；这里只兜住"还没交出去/还没挂上监听"的窗口。
+   */
+  pt.on("error", () => { /* 调用方或 readDecoded 负责记录错误；这里只防崩溃 */ });
   /* 调用方用 IncomingMessage 风格的 setTimeout，这里给个空实现 */
   (pt as any).setTimeout = (_ms: number, _cb?: () => void) => pt;
 
-  let timer: NodeJS.Timeout | null = setTimeout(() => {
-    req.close(http2.constants.NGHTTP2_CANCEL);
-    pt.destroy(new Error("upstream timeout"));
-  }, idleMs);
-  const touch = () => { if (timer) { clearTimeout(timer); timer = setTimeout(() => {
-    req.close(http2.constants.NGHTTP2_CANCEL);
-    pt.destroy(new Error("upstream idle timeout"));
-  }, idleMs); } };
+  let timer: NodeJS.Timeout | null = null;
+  let gotHeaders = false;
+  let timeoutReject: (() => void) | null = null;
+
+  /*
+   * 0.4.27 线上崩溃教训：响应头还没到就超时时，旧代码直接 pt.destroy(new Error("upstream timeout"))，
+   * 但此时 pt 还没 return 给调用方、没有任何 error 监听 → uncaughtException 让整个网关退出。
+   * 现在分两种情况：
+   *   - 响应头之前超时：reject 成 H2SetupError（上层会回落 HTTP/1.1 重试），不碰 pt 的 error；
+   *   - 响应头之后超时：pt 已经交出去，route 的 error/close 监听会接住，可以带错误销毁。
+   */
+  const armTimer = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      try { req.close(http2.constants.NGHTTP2_CANCEL); } catch { /* ignore */ }
+      if (gotHeaders) pt.destroy(new Error("upstream timeout"));
+      else timeoutReject?.();
+    }, idleMs);
+  };
 
   const responsePromise = new Promise<Record<string, any>>((resolve, reject) => {
-    req.once("response", (h) => resolve(h));
-    req.once("error", (e) => reject(new H2SetupError("h2 请求失败：" + e.message)));
-    req.once("aborted", () => reject(new H2SetupError("h2 请求被中止")));
-    session.once("error", (e: Error) => reject(new H2SetupError("h2 会话错误：" + e.message)));
+    const onReqError = (e: Error) => reject(new H2SetupError("h2 请求失败：" + e.message));
+    const onReqAborted = () => reject(new H2SetupError("h2 请求被中止"));
+    const onSessionError = (e: Error) => reject(new H2SetupError("h2 会话错误：" + e.message));
+    timeoutReject = () => reject(new H2SetupError("upstream timeout"));
+    req.once("error", onReqError);
+    req.once("aborted", onReqAborted);
+    session.once("error", onSessionError);
+    req.once("response", (h) => {
+      gotHeaders = true;
+      /* 拿到响应头后把一次性等待用的监听摘掉：否则每条请求都在 session 上留一个 error 监听，越积越多 */
+      req.off("error", onReqError);
+      req.off("aborted", onReqAborted);
+      session.off("error", onSessionError);
+      resolve(h);
+    });
   });
   /* 先把请求体送出去，再等响应 */
   if (hasBody) { req.write(opts.body); req.end(); }
+  armTimer();
   const responseHeaders = await responsePromise;
-  touch();
+  armTimer();
 
   const outHeaders: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(responseHeaders)) {
@@ -110,7 +138,7 @@ export async function callUpstreamH2(cfg: Config, url: string, opts: {
   }
   const status = Number(responseHeaders[":status"] ?? 0);
 
-  req.on("data", () => touch());
+  req.on("data", () => armTimer());
   req.on("end", () => { if (timer) clearTimeout(timer); });
   req.on("error", (e: Error) => pt.destroy(e));
   req.pipe(pt);

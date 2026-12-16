@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { authenticate } from "#server/auth.ts";
 import { sendError, sendJson } from "#server/http/respond.ts";
+import { classifyClientBodyError } from "#server/http/body.ts";
 import { raw } from "#server/http/raw.ts";
 import { handleResponses } from "#server/routes/responses.ts";
 import { handleChat } from "#server/routes/chat.ts";
@@ -39,6 +40,28 @@ function withLogging(ctx: AppContext, req: IncomingMessage, res: ServerResponse,
    */
   void run(startedAt).catch((e: any) => {
     const msg = String(e?.message ?? e);
+    const clientFail = classifyClientBodyError(e);
+    if (clientFail) {
+      /*
+       * 客户端在上传请求体时断开/超时：不是网关内部异常，也不该在面板上报"错误"。
+       * 只记一条请求日志（status 499/408/413，outcome=client_error，error_code 说明原因）方便排查，
+       * 不再尝试回 502（客户端已经走了）。
+       */
+      try {
+        /* 日志同时会进运行日志缓冲：用户取消/代理断线记 info（不再显示成 error），超时/超限记 warn */
+        const level = clientFail.errorCode === "client_aborted" ? "info" : "warn";
+        ctx.log[level]("客户端提前结束 protocol=" + protocol + " req=" + rid + ": " + clientFail.errorCode + " " + msg);
+      } catch { /* ignore */ }
+      try {
+        insertRequestLog(ctx.db, {
+          reqId: rid, ts: nowSec(), protocol, status: clientFail.status, outcome: "client_error",
+          errorCode: clientFail.errorCode, latencyMs: Date.now() - startedAt,
+          clientIp: String(req.socket?.remoteAddress ?? ""), userAgent: String(req.headers["user-agent"] ?? ""),
+          detail: clientFail.detail
+        });
+      } catch { /* ignore */ }
+      return;
+    }
     try {
       ctx.log.error("请求处理异常 protocol=" + protocol + " req=" + rid + ": " + msg);
       ctx.runtimeLog.add("error", "请求处理异常 " + protocol + ": " + msg.slice(0, 180));

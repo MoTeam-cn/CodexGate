@@ -119,6 +119,32 @@ secureOptions          NO_RENEGOTIATION | NO_COMPRESSION
 3. **hijack 之后必须自己兜错**：`reply.hijack()` 交回原生 res 后，handler 抛错 Fastify 帮不上忙，
    客户端会一直挂着（我漏实现一个 `models.etag()` 就复现了"请求永不返回"）。现在 `http/raw.ts` 统一 try/catch 并写 500。
 4. **socks5 本地解析**：按 IP 请求会被代理按 IP 规则分流去直连，统一改成域名（远程解析）。
+5. **h2 响应头前超时不能 `pt.destroy(new Error(...))`**：0.4.26/0.4.27 线上出现过
+   `Error: upstream timeout ... Unhandled 'error' event on PassThrough instance` 把整个网关进程崩掉
+   （`upstream/h2.ts` 超时定时器在 `await responsePromise` 期间触发，此时 PassThrough 还没交给调用方、
+   没人监听 `error`）。现在响应头之前超时改为 reject 成 `H2SetupError`（上层回落 HTTP/1.1 重试），
+   拿到响应头之后才允许带错误销毁；并给 PassThrough 挂一个兜底 `error` 监听防止未处理 error 崩进程。
+   回归测试用本地 h2c 服务 + 极简 CONNECT 代理验证"响应头前超时 reject 且进程不崩 / 正常 h2 仍可用"。
+
+## 客户端断开（client aborted）与请求体错误
+
+`http/body.ts` 的 `classifyClientBodyError()` 把"客户端上传请求体时自己断开/太慢"与"网关内部异常"分开
+（`http/plugins/v1.ts` 兜底使用）：
+
+- `client aborted`（客户端还没把 body 发完就断开）：请求日志记 `status=499`、`outcome=client_error`、
+  `error_code=client_aborted`，运行日志只记一条 `info`（客户端提前结束）；**不再写 error**，
+  也不再尝试回 502（客户端已经走了）。常见原因：用户取消、Codex 重试/切换请求、本地代理（如 v2rayN）断线。
+- `body_timeout`（连上后 30 秒没把请求体发完）：`status=408`、`error_code=body_timeout`，运行日志 warn。
+- 请求体超过上限：`status=413`、`error_code=body_too_large`。
+- 其余逃逸异常仍是 `status=502`、`outcome=upstream_error`、`error_code=handler_error` + 运行日志 error，
+  并会把错误尽量回给客户端。
+
+Codex 客户端默认走系统代理（`respect_system_proxy` 特性默认关闭时用 reqwest 默认代理，不读 Windows
+`ProxyOverride` 的局域网绕过），所以在 `192.168.1.11:43461` 这种局域网网关上会经过本机 v2rayN/xray；
+proxy 抖动时 Codex 会收到空 body 的 503（`proxy-connection: close`）并重试/取消，网关侧就可能出现
+`client aborted`。要让 Codex 直连局域网网关：在 `~/.codex/config.toml` 的 `[features]` 里加
+`respect_system_proxy = true`（走 WinHTTP 系统代理 + 绕过表），或给 Codex 进程设置
+`NO_PROXY=192.168.1.11`；两种都在 0.177.3 上用局域网 mock 验证过会直连（2026-12-16 实测）。
 
 ## 为什么 rustls 边车是"唯一"的完全对齐手段
 

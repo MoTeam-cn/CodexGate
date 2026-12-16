@@ -44,8 +44,47 @@ export function readRaw(req: IncomingMessage, maxBytes: number, idleTimeoutMs = 
     });
     req.on("end", () => finish(null, Buffer.concat(chunks)));
     req.on("error", (e) => finish(e as Error));
-    req.on("aborted", () => finish(new Error("client aborted")));
+    req.on("aborted", () => {
+      const err: any = new Error("client aborted");
+      err.code = "client_aborted";
+      finish(err);
+    });
   });
+}
+
+export interface ClientBodyFailure {
+  status: number;
+  errorCode: string;
+  detail: string;
+}
+
+/**
+ * 读取请求体失败时，把"客户端自己断开/发太慢"与"网关内部异常"分开。
+ * 以前的 v1 兜底把所有异常都记成 502 handler_error + 运行日志 error：
+ * 用户取消、Codex 重试/切请求、本地代理断线都会冒出一条"请求处理异常 client aborted"，
+ * 看着像网关坏了；其实网关什么都没做错，而且客户端早已不在，也收不到 502。
+ */
+export function classifyClientBodyError(e: any): ClientBodyFailure | null {
+  const code = String(e?.code ?? "");
+  const msg = String(e?.message ?? "");
+  if (code === "client_aborted" || msg === "client aborted") {
+    return {
+      status: 499,
+      errorCode: "client_aborted",
+      detail: "客户端在请求体上传完成前断开（client aborted）；常见于用户取消、客户端重试/切换或本地代理断线"
+    };
+  }
+  if (code === "body_timeout") {
+    return {
+      status: 408,
+      errorCode: "body_timeout",
+      detail: "读取请求体超时：客户端建立连接后没有把请求体发完（" + msg + "）"
+    };
+  }
+  if (msg === "request body too large") {
+    return { status: 413, errorCode: "body_too_large", detail: "请求体超过上限" };
+  }
+  return null;
 }
 
 export async function readJson<T = any>(req: IncomingMessage, maxBytes: number, idleTimeoutMs = 30000): Promise<T> {
