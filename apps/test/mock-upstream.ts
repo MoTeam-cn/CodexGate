@@ -10,6 +10,11 @@ export interface MockOptions {
   failStatus?: number;
   /** 模拟 GitHub Releases API：ok=有 v9.9.9 / missing=404 / limit=403 */
   github?: "ok" | "missing" | "limit";
+  /**
+   * 模拟"多字节 UTF-8 被 TCP 分片切开"：输出中文 + emoji，并按 7 字节一段慢慢发。
+   * 用来回归「流式响应乱码」——每个 chunk 各自 toString("utf8") 会产出 U+FFFD。
+   */
+  utf8Split?: boolean;
 }
 
 export function startMock(options: MockOptions = {}): Promise<{ url: string; close: () => Promise<void>; hits: any[] }> {
@@ -167,11 +172,14 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
           "x-codex-primary-window-minutes": "300",
           "x-codex-primary-reset-at": String(Math.floor(Date.now() / 1000) + 3600)
         });
+        const part1 = options.utf8Split ? "中文流式测试，" : "hello ";
+        const part2 = options.utf8Split ? "乱码不该出现😀" : "world";
+        const fullText = part1 + part2;
         const frames = [
           { type: "response.created", response: { id: "resp_mock_1", model: servedModel } },
           { type: "response.output_item.added", item: { type: "message", role: "assistant" } },
-          { type: "response.output_text.delta", delta: "hello " },
-          { type: "response.output_text.delta", delta: "world" },
+          { type: "response.output_text.delta", delta: part1 },
+          { type: "response.output_text.delta", delta: part2 },
           {
             type: "response.completed",
             response: {
@@ -183,7 +191,7 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
               output: [
                 {
                   type: "message", role: "assistant",
-                  content: [{ type: "output_text", text: "hello world", annotations: [] }]
+                  content: [{ type: "output_text", text: fullText, annotations: [] }]
                 }
               ],
               usage: {
@@ -193,7 +201,20 @@ export function startMock(options: MockOptions = {}): Promise<{ url: string; clo
             }
           }
         ];
-        for (const f of frames) res.write("event: " + f.type + "\ndata: " + JSON.stringify(f) + "\n\n");
+        const payload = Buffer.from(frames.map((f) => "event: " + f.type + "\ndata: " + JSON.stringify(f) + "\n\n").join(""), "utf8");
+        if (options.utf8Split) {
+          /* 7 字节一段：必然把 3 字节的中文和 4 字节的 emoji 切在块边界上 */
+          let at = 0;
+          const pump = () => {
+            if (at >= payload.length) { res.end(); return; }
+            res.write(payload.subarray(at, at + 7));
+            at += 7;
+            setTimeout(pump, 1);
+          };
+          pump();
+          return;
+        }
+        res.write(payload);
         res.end();
         return;
       }

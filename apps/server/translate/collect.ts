@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { decodeStream, readDecoded } from "#server/upstream/decode.ts";
 import { isContentDelta } from "#server/ttft.ts";
+import { StringDecoder } from "node:string_decoder";
 
 /**
  * 把 Responses 的 SSE 流聚合成一份完整响应。
@@ -99,13 +100,18 @@ export async function collectResponseSse(
 ): Promise<CollectedResponse> {
   const decoded = decodeStream(stream, headers as any);
   if (onFirstContent) {
+    /* 首字判定用增量解码：分片可能把中文字符切开，逐块 toString 会误判 */
+    const ttftDecoder = new StringDecoder("utf8");
+    let ttftBuf = "";
     let fired = false;
     decoded.on("data", (chunk: Buffer) => {
       if (fired) return;
-      if (isContentDelta(chunk.toString("utf8"))) {
+      ttftBuf += ttftDecoder.write(chunk);
+      if (isContentDelta(ttftBuf)) {
         fired = true;
         onFirstContent();
       }
+      if (ttftBuf.length > 65536) ttftBuf = ttftBuf.slice(-32768);
     });
   }
   const buf = await readDecoded(decoded, headers as any, maxBytes);

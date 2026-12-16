@@ -1623,6 +1623,59 @@ async function smokeTests(): Promise<void> {
   await app.close();
   await mock.close();
 
+  /*
+   * 流式乱码回归：让上游把中文/emoji 按 7 字节切开（TCP 分片不按字符边界）。
+   * 每个 chunk 各自 toString("utf8") 会产出 U+FFFD（「���」），必须用 StringDecoder 增量解码。
+   */
+  console.log("\n[smoke] UTF-8 分片（流式不乱码）");
+  {
+    const tmpU = mkTmp("cgw-utf8-");
+    const mockU = await startMock({ utf8Split: true });
+    const appU = await createApp({
+      PORT: "0", HOST: "127.0.0.1", DATA_DIR: tmpU, UPSTREAM_BASE: mockU.url,
+      IP_CHECK: "off", ADMIN_TOKEN: "adm_test", CG_ENV_FILE: "", CG_CONFIG: path.join(TMPBASE, "test-config-utf8.yaml"), LOG_LEVEL: "error",
+      PROBE_ENABLED: "off", USAGE_POLL_SEC: "999999", TOKEN_REFRESH_INTERVAL_SEC: "999999", MODEL_VALIDATION: "strict"
+    });
+    const baseU = "http://" + (await appU.listen(0, "127.0.0.1"));
+    const adminU = { "x-admin-token": "adm_test", "content-type": "application/json" };
+    await fetch(baseU + "/panel/api?action=account.create", { method: "POST", headers: adminU, body: JSON.stringify({ apiKey: "sk-u" }) });
+    const keyU = await (await fetch(baseU + "/panel/api?action=key.create", { method: "POST", headers: adminU, body: JSON.stringify({ name: "u" }) })).json();
+    const hdrU = { authorization: "Bearer " + keyU.key, "content-type": "application/json", "user-agent": "codex_cli_rs/0.172.0", originator: "codex_cli_rs" };
+    const EXPECT = "中文流式测试，乱码不该出现😀";
+
+    /* chat 流式：网关要重新编码成 chat chunk，最容易踩这个坑 */
+    let ru = await fetch(baseU + "/v1/chat/completions", { method: "POST", headers: hdrU, body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, messages: [{ role: "user", content: "hi" }] }) });
+    const chatText = await ru.text();
+    const deltas: string[] = [];
+    for (const mm of chatText.matchAll(/data: (.+)/g)) {
+      try { const j = JSON.parse(mm[1]); const d = j?.choices?.[0]?.delta?.content; if (d !== undefined) deltas.push(d); } catch { /* ignore */ }
+    }
+    const joined = deltas.join("");
+    ok(!joined.includes("\uFFFD"), "chat 流式没有 U+FFFD 乱码");
+    eq(joined, EXPECT, "chat 流式中文字符与 emoji 完整（跨块半个字符被拼回来了）");
+
+    /* responses 流式：逐字节透传，不能被旁路嗅探拖累 */
+    ru = await fetch(baseU + "/v1/responses", { method: "POST", headers: hdrU, body: JSON.stringify({ model: "gpt-5.1-codex", stream: true, input: "hi" }) });
+    const rsText = await ru.text();
+    ok(!rsText.includes("\uFFFD"), "responses 透传没有 U+FFFD 乱码");
+    ok(rsText.includes(EXPECT), "responses 透传里完成文本完整（含 emoji）");
+
+    /* 日志：usage 与首字都要正常落库（嗅探器在分片下也能拿到完整帧） */
+    await new Promise((res2) => setTimeout(res2, 2500));
+    const lr = await (await fetch(baseU + "/panel/api?action=logs&limit=10", { headers: adminU })).json();
+    const chatLog = lr.logs.find((x: any) => x.protocol === "chat" && x.outcome === "ok");
+    ok(!!chatLog, "chat 请求有成功日志");
+    eq(chatLog?.inputTokens, 100, "chat 日志 usage 输入 token 正确（分片下嗅探器仍能解出 completed 帧）");
+    eq(chatLog?.outputTokens, 12, "chat 日志 usage 输出 token 正确");
+    ok(typeof chatLog?.ttftMs === "number" && chatLog.ttftMs >= 0, "chat 日志有首字耗时");
+    const rsLog = lr.logs.find((x: any) => x.protocol === "responses" && x.outcome === "ok");
+    eq(rsLog?.outputTokens, 12, "responses 流式日志 usage 正确（以前按块抽 usage 会丢）");
+
+    await appU.close();
+    await mockU.close();
+    fs.rmSync(tmpU, { recursive: true, force: true });
+  }
+
   // 掺水场景：上游谎报 gpt-4o-mini
   const tmp2 = mkTmp("cgw2-");
   const mock2 = await startMock({ downgradeTo: "gpt-4o-mini" });

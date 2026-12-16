@@ -21,6 +21,7 @@ import { stripReasoningItems, hasReasoningItems, estimateInputTokens } from "#se
 import { collectResponseSse } from "#server/translate/collect.ts";
 import { hintFor } from "#server/selfuse.ts";
 import { isContentDelta } from "#server/ttft.ts";
+import { StringDecoder } from "node:string_decoder";
 import { addKeyUsage, insertRequestLog } from "#server/store/logs.ts";
 import { today } from "#server/store/keys.ts";
 import { getAccount } from "#server/store/accounts.ts";
@@ -305,11 +306,23 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
 
     /* 200：SSE 逐字节透传 + 旁路嗅探 */
     const audit = new ModelAudit();
+    const usage: TokenUsage = { ...ZERO_USAGE };
     const tap = createSSETap({
       onFrame: (event, data) => {
         let json: any = null;
         try { json = JSON.parse(data); } catch { return; }
-        audit.observe(json, event || String(json?.type ?? ""));
+        const type = event || String(json?.type ?? "");
+        audit.observe(json, type);
+        /* usage 在 completed 帧里；以前按 chunk 猜，分片跨块时会漏/误判，改成走嗅探器 */
+        if (type === "response.completed" || type === "response.incomplete") {
+          const u = usageFromResponseBody(json);
+          usage.inputTokens = u.inputTokens;
+          usage.cachedInputTokens = u.cachedInputTokens;
+          usage.cacheWriteInputTokens = u.cacheWriteInputTokens;
+          usage.outputTokens = u.outputTokens;
+          usage.reasoningTokens = u.reasoningTokens;
+          usage.totalTokens = u.totalTokens;
+        }
       }
     });
 
@@ -324,7 +337,6 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
     res.setHeader("x-request-id", reqId);
     res.writeHead(200, { "content-type": upstream.headers["content-type"] ?? "text/event-stream; charset=utf-8" });
 
-    const usage: TokenUsage = { ...ZERO_USAGE };
     let finished = false;
 
     const finish = (outcome: string, errorCode = "") => {
@@ -357,10 +369,16 @@ export async function handleResponses(ctx: AppContext, req: IncomingMessage, res
       }
     };
 
+    /* 首字判定必须用增量解码后的文本：分片可能把"中文"切开，逐块 toString 会误判 */
+    const ttftDecoder = new StringDecoder("utf8");
+    let ttftBuf = "";
     decoded.on("data", (chunk: Buffer) => {
-      if (ttftMs === null && isContentDelta(chunk.toString("utf8"))) markFirstContent();
+      if (ttftMs === null) {
+        ttftBuf += ttftDecoder.write(chunk);
+        if (isContentDelta(ttftBuf)) markFirstContent();
+        if (ttftBuf.length > 65536) ttftBuf = ttftBuf.slice(-32768);
+      }
       tap.push(chunk);
-      extractUsageFromChunk(chunk, usage);
       if (!res.write(chunk)) (decoded as any).pause?.();
     });
     res.on("drain", () => (decoded as any).resume?.());
@@ -392,29 +410,3 @@ function sessionKeyFrom(pairs: any[], body: any, apiKeyId: number): { key: strin
   });
 }
 
-/** 从 SSE 分片里累加 usage（response.completed 的六维） */
-function extractUsageFromChunk(chunk: Buffer, usage: TokenUsage): boolean {
-  const text = chunk.toString("utf8");
-  if (!text.includes("usage") && !text.includes("completed")) return false;
-  const idx = text.indexOf('"usage"');
-  if (idx < 0) return false;
-  for (const block of text.split(/\r?\n\r?\n/)) {
-    const m = /^data: (.+)$/m.exec(block);
-    if (!m) continue;
-    try {
-      const j = JSON.parse(m[1]!);
-      const type = String(j?.type ?? "");
-      if (type === "response.completed" || type === "response.incomplete") {
-        const u = usageFromResponseBody(j);
-        usage.inputTokens = u.inputTokens;
-        usage.cachedInputTokens = u.cachedInputTokens;
-        usage.cacheWriteInputTokens = u.cacheWriteInputTokens;
-        usage.outputTokens = u.outputTokens;
-        usage.reasoningTokens = u.reasoningTokens;
-        usage.totalTokens = u.totalTokens;
-        return true;
-      }
-    } catch { /* 分片跨块，交给下一块 */ }
-  }
-  return false;
-}

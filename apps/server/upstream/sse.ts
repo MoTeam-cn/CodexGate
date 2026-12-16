@@ -1,3 +1,5 @@
+import { StringDecoder } from "node:string_decoder";
+
 /**
  * SSE 旁路嗅探器：只读不改。
  * 转发路径上的字节必须原样下发 —— 任何"顺手改一下事件"都会让 reasoning 回放失效。
@@ -9,6 +11,12 @@ export interface SSETapOptions {
 
 export function createSSETap(opts: SSETapOptions): { push(chunk: Buffer): void; end(): void; bytes(): number } {
   const max = opts.maxBufferBytes ?? 8 * 1024 * 1024;
+  /**
+   * 必须用 StringDecoder 增量解码：上游的 TCP 分片不按字符边界切，
+   * 一个中文字符（3 字节）或 emoji（4 字节）被切在块边界上时，
+   * chunk.toString("utf8") 会各自解成 U+FFFD —— 文本里就出现「���」。
+   */
+  const decoder = new StringDecoder("utf8");
   let buf = "";
   let total = 0;
 
@@ -28,7 +36,7 @@ export function createSSETap(opts: SSETapOptions): { push(chunk: Buffer): void; 
   return {
     push(chunk: Buffer) {
       total += chunk.length;
-      buf += chunk.toString("utf8");
+      buf += decoder.write(chunk);
       if (buf.length > max) buf = buf.slice(-Math.floor(max / 2));
       let idx = buf.indexOf("\n\n");
       while (idx >= 0) {
@@ -39,6 +47,7 @@ export function createSSETap(opts: SSETapOptions): { push(chunk: Buffer): void; 
       }
     },
     end() {
+      buf += decoder.end();
       if (buf.trim()) parseBlock(buf);
       buf = "";
     },

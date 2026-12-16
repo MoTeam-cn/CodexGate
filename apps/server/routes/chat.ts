@@ -5,14 +5,16 @@ import { readJson } from "#server/http/body.ts";
 import { sendError, sendJson } from "#server/http/respond.ts";
 import { buildOutboundHeaders, pairsToObject } from "#server/upstream/headers.ts";
 import { callUpstream, readBody } from "#server/upstream/request.ts";
-import { readDecoded } from "#server/upstream/decode.ts";
+import { decodeStream, readDecoded } from "#server/upstream/decode.ts";
 import { responsesUrlForBase } from "#server/oauth.ts";
 import { rawHeaderPairs, nowSec, truncate, headerValue } from "#server/utils.ts";
 import { classifyFailure } from "#server/pool/exhaustion.ts";
 import { chatToResponses } from "#server/translate/chat-to-responses.ts";
 import { collectResponseSse } from "#server/translate/collect.ts";
+import { createSSETap } from "#server/upstream/sse.ts";
 import { stripUnsupported } from "#server/upstream/normalize.ts";
 import { hintFor } from "#server/selfuse.ts";
+import { StringDecoder } from "node:string_decoder";
 import { isContentDelta } from "#server/ttft.ts";
 import { translateFrame, responseToChat, newState } from "#server/translate/responses-to-chat.ts";
 import { ModelAudit, modelVerdict, usageFromResponseBody } from "#server/audit/model-audit.ts";
@@ -185,30 +187,27 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
   const state = newState(reqId, model);
   const audit = new ModelAudit();
   const usage = { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
-  let buf = "";
+
+  /*
+   * 上游的 TCP 分片不按字符边界切：一个中文（3 字节）或 emoji（4 字节）会被切在块边界上。
+   * 以前每个 chunk 各自 chunk.toString("utf8") —— 被切开的那半个字符直接变成 U+FFFD（「���」）。
+   * 现在用 StringDecoder 增量解码，半个字符留在 decoder 里等下一块拼完整；
+   * 事件解析与 usage 累加交给旁路嗅探器（它内部同样增量解码）。
+   */
+  const decoder = new StringDecoder("utf8");
+  /* 首字判定要看"累积解出来的文本"：帧头 pattern 可能跨块（一帧被切成好几段） */
+  let ttftBuf = "";
   let finished = false;
 
-  upstream.stream.on("data", (raw: Buffer) => {
-    if (ttftMs === null && isContentDelta(raw.toString("utf8"))) markFirstContent();
-    buf += raw.toString("utf8");
-    let idx = buf.indexOf("\n\n");
-    while (idx >= 0) {
-      const block = buf.slice(0, idx);
-      buf = buf.slice(idx + 2);
-      idx = buf.indexOf("\n\n");
-      let event = "";
-      const datas: string[] = [];
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) datas.push(line.slice(5).replace(/^ /, ""));
-      }
-      if (!datas.length) continue;
+  const tap = createSSETap({
+    onFrame: (event, data) => {
       let json: any = null;
-      try { json = JSON.parse(datas.join("\n")); } catch { continue; }
-      audit.observe(json, event || String(json?.type ?? ""));
-      const out = translateFrame(state, event, json);
+      try { json = JSON.parse(data); } catch { return; }
+      const type = event || String(json?.type ?? "");
+      audit.observe(json, type);
+      const out = translateFrame(state, type, json);
       if (out) res.write(out);
-      if (String(event || json?.type) === "response.completed") {
+      if (type === "response.completed" || type === "response.incomplete") {
         const u = usageFromResponseBody(json);
         Object.assign(usage, u);
         finished = true;
@@ -216,7 +215,21 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
       }
     }
   });
-  upstream.stream.on("end", () => {
+
+  /* 上游会按 accept-encoding 回 gzip/zstd，必须先解码再解析（否则拿到的是一堆压缩字节） */
+  const decoded = decodeStream(upstream.stream, upstream.headers);
+  decoded.on("data", (raw: Buffer) => {
+    const text = decoder.write(raw);
+    /* 首字判定用增量解码后的累积文本：既不能拿原始分片 toString，也不能只看单块 */
+    if (ttftMs === null) {
+      ttftBuf += text;
+      if (isContentDelta(ttftBuf)) markFirstContent();
+      if (ttftBuf.length > 65536) ttftBuf = ttftBuf.slice(-32768);
+    }
+    tap.push(raw);
+  });
+  decoded.on("end", () => {
+    tap.end();
     if (!finished) res.write("data: [DONE]\n\n");
     res.end();
     insertRequestLog(db, {
@@ -228,7 +241,7 @@ export async function handleChat(ctx: AppContext, req: IncomingMessage, res: Ser
     });
     if (key) addKeyUsage(db, key.id, usage, today());
   });
-  upstream.stream.on("error", (e: Error) => {
+  decoded.on("error", (e: Error) => {
     log.warn("chat 流错误: " + e.message);
     try { res.end(); } catch { /* ignore */ }
   });

@@ -1,0 +1,11 @@
+# 统一用 LF：避免 Windows 的 core.autocrlf=true 把补丁里混进 
+，
+# 导致按内容匹配的编辑/正则大面积失配（已经踩过一次）。
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.ttf binary
+*.exe binary
