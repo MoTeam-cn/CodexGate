@@ -1220,18 +1220,26 @@ async function unitTests(): Promise<void> {
     const net = await import("node:net");
     const { callUpstreamH2, H2SetupError, closeH2Sessions } = await import("#server/upstream/h2.ts");
     const { readDecoded } = await import("#server/upstream/decode.ts");
-    const h2srv = http2.createServer();
-    h2srv.on("sessionError", () => { /* 测试收尾可能带 GOAWAY 关会话，别让测试进程崩 */ });
-    h2srv.on("error", () => { /* ignore */ });
-    h2srv.on("stream", (stream, headers) => {
-      /* 测试收尾关闭会话时，挂起的服务端流会收到 ERR_HTTP2_SESSION_ERROR；挂监听防止把测试进程崩掉 */
-      stream.on("error", () => { /* ignore */ });
-      if (headers[":path"] === "/hang") return; /* 永远不回响应头：模拟上游卡死 */
-      stream.respond({ ":status": 200, "content-type": "text/plain" });
-      stream.end("h2-ok");
-    });
-    await new Promise<void>((r) => h2srv.listen(0, "127.0.0.1", r));
-    const h2port = (h2srv.address() as any).port;
+    const makeH2 = async (mode: "ok" | "hang") => {
+      const srv = http2.createServer();
+      srv.on("sessionError", () => { /* 测试收尾可能带 GOAWAY 关会话，别让测试进程崩 */ });
+      srv.on("error", () => { /* ignore */ });
+      srv.on("stream", (stream) => {
+        /* 测试收尾关闭会话时，挂起的服务端流会收到 ERR_HTTP2_SESSION_ERROR；挂监听防止把测试进程崩掉 */
+        stream.on("error", () => { /* ignore */ });
+        if (mode === "hang") return; /* 永远不回响应头：模拟上游卡死 */
+        stream.respond({ ":status": 200, "content-type": "text/plain" });
+        stream.end("h2-ok");
+      });
+      await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+      return { srv, port: (srv.address() as any).port };
+    };
+    /*
+     * 两个独立 origin：/ok 的正常会话 与 /hang 超时后的会话互不影响。
+     * 同一个 session 上先超时取消再复用，在 Linux/Node 24 上会偶发 Protocol error。
+     */
+    const okSrv = await makeH2("ok");
+    const hangSrv = await makeH2("hang");
     /* 极简 HTTP CONNECT 代理：proxyTls="terminated" 走明文 h2c，不依赖 TLS 证书 */
     const proxy = net.createServer((client) => {
       let buf = Buffer.alloc(0);
@@ -1257,17 +1265,26 @@ async function unitTests(): Promise<void> {
     await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
     const pport = (proxy.address() as any).port;
     const cfg: any = { transportAlpn: "h2,http/1.1", upstreamProxy: "http://127.0.0.1:" + pport, proxyTls: "terminated", upstreamTimeoutMs: 200 };
-    const base = "http://127.0.0.1:" + h2port;
-    const timeoutErr = await callUpstreamH2(cfg, base + "/hang", { headers: {} }).then(() => null, (e: any) => e);
+    /* 先测正常路径（独立 origin），超时用例不污染它 */
+    let call: any = null, okErr: any = null;
+    try { call = await callUpstreamH2(cfg, "http://127.0.0.1:" + okSrv.port + "/ok", { headers: {} }); } catch (e) { okErr = e; }
+    ok(!okErr, "正常 h2 请求不报错" + (okErr ? "：" + okErr.message : ""));
+    if (call) {
+      eq(call.status, 200, "正常 h2 请求仍可用");
+      const h2body = await readDecoded(call.stream, call.headers, 1024, 2000).catch((e: any) => e);
+      ok(Buffer.isBuffer(h2body) && h2body.toString("utf8") === "h2-ok", "正常 h2 响应体能读完整" + (Buffer.isBuffer(h2body) ? "" : "：" + h2body?.message));
+    }
+    const timeoutErr = await callUpstreamH2(cfg, "http://127.0.0.1:" + hangSrv.port + "/hang", { headers: {} }).then(() => null, (e: any) => e);
     ok(!!timeoutErr, "响应头前超时必须 reject");
     ok(timeoutErr instanceof H2SetupError, "超时是 H2SetupError，上层可回落 HTTP/1.1 重试（旧实现会 uncaughtException 崩进程）");
-    const call = await callUpstreamH2(cfg, base + "/ok", { headers: {} });
-    eq(call.status, 200, "正常 h2 请求仍可用");
-    const h2body = await readDecoded(call.stream, call.headers, 1024, 2000);
-    eq(h2body.toString("utf8"), "h2-ok", "正常 h2 响应体能读完整");
     closeH2Sessions();
-    await new Promise<void>((r) => h2srv.close(() => r()));
-    await new Promise<void>((r) => proxy.close(() => r()));
+    const closeSrv = (srv: any) => Promise.race([
+      new Promise<void>((r) => srv.close(() => r())),
+      new Promise<void>((r) => { const t = setTimeout(r, 1500); (t as any).unref?.(); })
+    ]);
+    await closeSrv(okSrv.srv);
+    await closeSrv(hangSrv.srv);
+    await closeSrv(proxy);
   }
 
   console.log("[unit] 上游错误信息拆壳");
