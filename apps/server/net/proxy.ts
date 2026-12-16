@@ -172,6 +172,13 @@ function httpConnect(proxy: ProxySpec, host: string, port: number): Promise<Sock
       const statusLine = head.split("\r\n")[0] ?? "";
       const code = Number(statusLine.split(" ")[1] ?? 0);
       socket.removeListener("data", onData);
+      /*
+       * 必须先 pause 再 unshift 并把 socket 交出去。
+       * 代理的 200 响应可能和上游数据粘在同一个 chunk 里（例如 CONNECT 后上游立即发的 HTTP/2 SETTINGS）；
+       * 不 pause 时，unshift 回去的数据会在当前 flowing 循环里再次 emit，而这一刻 data 监听已被摘掉 → 数据被丢掉，
+       * h2 客户端随后就报 Protocol error（Linux CI 的 h2c 测试就是这么挂的）。消费者（tls.connect / http2.connect）自己会 resume。
+       */
+      socket.pause();
       if (code !== 200) {
         socket.destroy();
         reject(new Error("proxy CONNECT failed: " + statusLine));

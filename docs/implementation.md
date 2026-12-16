@@ -125,6 +125,11 @@ secureOptions          NO_RENEGOTIATION | NO_COMPRESSION
    没人监听 `error`）。现在响应头之前超时改为 reject 成 `H2SetupError`（上层回落 HTTP/1.1 重试），
    拿到响应头之后才允许带错误销毁；并给 PassThrough 挂一个兜底 `error` 监听防止未处理 error 崩进程。
    回归测试用本地 h2c 服务 + 极简 CONNECT 代理验证"响应头前超时 reject 且进程不崩 / 正常 h2 仍可用"。
+6. **CONNECT 解析后必须 pause 再 unshift**：代理的 200 响应可能和上游数据粘在同一个 TCP chunk 里
+   （例如 CONNECT 后马上到的明文 h2 SETTINGS）。旧 `httpConnect` 摘掉 `data` 监听后直接 `socket.unshift(rest)`，
+   此时 stream 仍是 flowing，unshift 的数据会在当前循环里再次 emit、而这一刻没人监听 → 数据丢掉；
+   h2 客户端收不到 SETTINGS，随后报 `Protocol error`。Linux CI 的 h2c 回归测试暴露了它。
+   修复：`httpConnect` 在 unshift 前 `socket.pause()`，把 socket 交给 `tls.connect` / `http2.connect` 后由消费方 resume。
 
 ## 客户端断开（client aborted）与请求体错误
 
